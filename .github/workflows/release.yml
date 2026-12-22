@@ -50,5 +50,5 @@ jobs:
           $exe = "src-tauri/target/release/clipline.exe"
           if (Test-Path $exe) {
             Copy-Item $exe "ClipLine-portable.exe"
-            gh release upload "${{ steps.tauri-release.outputs.tagName }}" "ClipLine-portable.exe" --clobber
+            gh release upload "${{ github.ref_name }}" "ClipLine-portable.exe" --clobber
           }
