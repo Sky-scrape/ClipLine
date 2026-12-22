@@ -1,0 +1,54 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    name: Build Windows Installer & Portable
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm test
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - id: tauri-release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "ClipLine v__VERSION__"
+          releaseBody: |
+            ClipLine Windows 安装包与便携版已自动构建完成。
+
+            - 安装包（MSI / NSIS）：适合常规安装与开机自启
+            - 便携版（`ClipLine-portable.exe`）：下载即用，无需安装
+
+            详细更新内容请查看 `CHANGELOG.md`。
+          releaseDraft: true
+          prerelease: false
+      - name: Upload Portable Executable
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $exe = "src-tauri/target/release/clipline.exe"
+          if (Test-Path $exe) {
+            Copy-Item $exe "ClipLine-portable.exe"
+            gh release upload "${{ steps.tauri-release.outputs.tagName }}" "ClipLine-portable.exe" --clobber
+          }

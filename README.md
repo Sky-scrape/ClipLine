@@ -1,0 +1,202 @@
+# ClipLine
+
+[English](./README_EN.md) | 简体中文
+
+轻量化桌面顶部图文常驻挂架（基于 [Tauri v2](https://v2.tauri.app/) + React 19 + TypeScript + Rust 构建）。
+
+ClipLine 在屏幕顶部常驻一个极简小把手，悬停、点击或按下 `Alt + Space`（可自定义）即可拉出一条“晾衣绳挂架”，将常用的文本片段、动态变量模板、网页链接、高清图片、任意文件与文件夹像卡片一样用木夹/黄铜夹挂在上面，实现随取随用、一键直贴、即用即收。
+
+<!-- 录制演示动图后可放入 docs/preview.gif 并取消注释：
+![ClipLine Preview](./docs/preview.gif)
+-->
+
+---
+
+## 下载与安装
+
+> **平台说明**：当前完整原生交互体验（全屏自动隐藏、焦点无缝归还、一键直贴、系统剪贴板监听、前景应用自动切换挂架）面向 **Windows 10 / 11**；macOS / Linux 目前仅提供基础降级支持。
+
+前往本仓库的 **Releases** 页面即可获取最新预构建版本：
+- **安装包版本（MSI / NSIS）**：适合常规安装与开机自启。
+- **单文件便携版（`ClipLine-portable.exe` / `ClipLine.exe`）**：下载即可直接运行，无需安装。
+
+> **Windows SmartScreen 提示**：由于开源项目暂未购置商业代码签名证书，首次运行安装包或便携版时，Windows Defender SmartScreen 可能会弹出「Windows 已保护你的电脑」提示。确认文件来自本仓库 Releases 后，点击 **「更多信息」→「仍要运行」** 即可。
+
+---
+
+## 核心特性
+
+### 1. 桌面顶部常驻与无感交互
+- **极简常驻**：收起时仅保留顶部 `210 × 26px` 浮标把手（支持靠左 / 居中 / 靠右位置），默认置顶且不占用任务栏空间（`skipTaskbar`）。
+- **多屏与高 DPI 自适应**：展开和收起自动定位到鼠标所在显示器顶部，并根据屏幕逻辑宽度动态适配挂架宽度。
+- **全屏自动隐藏**：Windows 下通过 `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` + 低频检测在全屏应用激活时自动隐藏窗口，退出全屏后恢复。
+- **焦点无缝归还**：展开时完整响应键盘操作；收起时恢复 `WS_EX_NOACTIVATE` 并将焦点归还给原前台窗口。
+- **智能收起与延迟调节**：鼠标移出挂架（支持自定义**离开收起延迟**）或切换到其他程序后自动收起；图钉固定、编辑卡片或拖拽期间保持展开。
+- **一键直接粘贴（Auto-Paste）**：开启后，点击文本或图片卡片会自动写入剪贴板、收起挂架、切回原窗口并模拟 `Ctrl + V` 粘贴；按住 `Shift` 点击或图钉固定面板时仅复制不收起。
+- **前景应用自动切换挂架**：支持为挂架绑定目标进程名（`boundApps`），在不同软件间切换时自动展示对应分类的卡片。
+- **自绘纸感托盘菜单**：右键托盘图标弹出与应用一致的纸张风格菜单（展开 / 收起、设置、退出）。
+
+### 2. 五种挂架卡片类型
+- **文本与动态变量模板卡片**：支持 `{{date}}`、`{{date:FORMAT}}`、`{{time}}`、`{{datetime}}`、`{{uuid}}`、`{{clipboard}}` 动态变量，复制/直贴前自动渲染替换。
+- **网页链接卡片（`link`）**：自动识别剪贴板或拖入的 `http(s)://` 链接并异步抓取网页 `<title>`（3 秒超时），左键点击直接用默认浏览器打开。
+- **高清图片卡片**：原图本地保存并在 `images/thumbs/` 生成最高 `720px` 宽（Lanczos3 + JPEG Q92）高清缩略图（旧版低清缩略图自动升级），支持悬停无损原图预览与右键调用系统看图器打开原图。
+- **通用文件卡片**：支持任意本地文件类型（按文档、表格、演示、压缩包、代码、音视频、通用文件分类展示），默认 `reference` 引用模式不复制大文件，支持转为 `managed` 托管副本、路径失效检测与重新定位。
+- **文件夹卡片**：绑定常用本地目录，支持路径失效检测与一键打开。
+
+### 3. 拟物化质感、隐私与临时特性
+- **待晾晒区（临时剪贴板历史）**：Windows 下通过 `AddClipboardFormatListener` 在内存中捕获最近 15 条文本/图片（**不落盘**、防自循环），支持单条删除、图片悬停放大、一键直贴或夹上当前挂绳。
+- **单卡隐私遮罩**：可为敏感卡片开启模糊遮罩，防投屏/录屏泄密，点击仍可正常复制/直贴；已遮罩卡片不会触发悬停预览。
+- **定时摘下（临时夹子）**：支持设置 1 小时后、今日 23:59 或 24 小时后自动清理过期卡片。
+- **物理微动效与轻触音效**：卡片挂载与悬停具备以夹子为支点的弹簧摆动反馈，可选 Web Audio API 合成木夹/黄铜夹轻触音效。
+- **深浅纸感主题**：支持浅色纸感、深色纸感与跟随系统主题。
+
+---
+
+## 快捷键与操作说明
+
+| 操作 | 说明 |
+| :--- | :--- |
+| `Alt + Space`（可自定义） | 全局快捷键，展开或收起 ClipLine 挂架（开发版默认为 `Ctrl + Alt + Space`） |
+| `Esc` | 关闭弹窗/浮层/清空搜索，或收起挂架 |
+| `Ctrl + V` | 从系统剪贴板快速挂入（自动识别文本/链接/图片/文件/文件夹） |
+| `Ctrl + F` 或直接键入字符 | 快速聚焦并过滤当前挂架卡片；无匹配时按 `Enter` 可直接以搜索词新建卡片 |
+| `←` / `→` 或 `Tab` / `Shift + Tab` | 切换高亮卡片，`Enter` 触发默认复制/打开动作 |
+| `Ctrl + E` | 编辑当前高亮卡片 |
+| `Delete` / `Backspace` | 删除当前高亮卡片 |
+| `1` - `9` | 快速切换对应编号的挂架分类 |
+| `Shift + 左键点击` | 仅复制到剪贴板，不收起面板且不触发自动粘贴 |
+| 拖拽卡片 | 左右拖动调整同绳顺序；**向上提起卡片并拖到顶部其他挂杆页签，松手即移到该杆**（`Esc` 取消） |
+| 原生拖放 | 支持一次性将多个本地文件/文件夹/图片拖入挂架 |
+
+---
+
+## 技术栈
+
+- **桌面框架与后端**：[Tauri v2](https://v2.tauri.app/)、Rust、`tauri-plugin-single-instance`、`tauri-plugin-dialog`、`tauri-plugin-autostart`、`tauri-plugin-global-shortcut`、`arboard`、`image`、`zip`、`ureq`、`windows-sys`
+- **前端界面**：React 19、TypeScript、Vite 6、Tailwind CSS v4、Motion (`motion/react`)、Lucide Icons
+- **测试与自动化**：Vitest、`cargo test`、GitHub Actions CI/CD
+
+---
+
+## 从源码构建与开发
+
+### 前置依赖
+- **Node.js** 20+
+- **Rust** 稳定版工具链（`rustup` / `cargo`）
+- **Windows 编译环境**：Visual Studio Build Tools（MSVC `cl.exe`）与 WebView2 运行时
+
+### 常用命令
+
+```bash
+# 安装前端依赖
+npm install
+
+# 启动独立开发版（使用独立数据目录与默认快捷键 Ctrl+Alt+Space，不影响正式版）
+npm run tauri:dev
+# Windows 也可直接运行根目录脚本：start-dev.bat
+
+# 仅浏览器降级预览
+npm run dev
+
+# 类型检查与测试
+npx tsc --noEmit
+npm test
+cargo test --manifest-path src-tauri/Cargo.toml
+
+# 构建安装包（MSI / NSIS）
+npm run tauri:build
+
+# 仅生成便携版 exe（Windows 也可直接双击 build-exe.bat，产物会复制到 release\ClipLine.exe）
+npm run tauri:build:portable
+```
+
+---
+
+## 数据存储、同步与备份
+
+数据默认保存在系统应用数据目录（`app_data_dir`）下，也可在「设置」中指向 OneDrive / 坚果云 / Dropbox 等同步目录并一键迁移：
+
+> 开发模式（`npm run tauri:dev`）使用独立的 `com.clipline.app.dev` / `<应用数据目录>-dev`，与正式版/便携版数据互不干扰。
+
+- `settings.json`：用户设置（保存在本地 `app_data_dir`，原子写入）
+- `rack_data.json`：挂架与卡片元数据（`schemaVersion: 1`，原子写入），内置外部变更监听（`start_store_watcher`），云盘同步后可自动刷新
+- `backups/`：每次写盘前自动滚动备份（最多保留最近 5 份）；若主数据损坏将自动隔离为 `rack_data.corrupted.<timestamp>.json`
+- `images/` & `images/thumbs/`：原图与最高 `720px` 高清缩略图（支持孤儿文件清理）
+- `files/`：转为托管副本的文件
+- **备份与分享**：支持在「设置」中一键导出/导入 `.clipline.zip` 完整备份包，也支持对单个挂架进行 `.zip` 导出与合并导入
+
+---
+
+## 目录结构
+
+```text
+ClipLine/
+├── .github/                        # CI/CD 工作流与 Issue/PR 模板
+├── index.html
+├── package.json
+├── start-dev.bat                   # Windows 一键启动测试开发版
+├── build-exe.bat                   # Windows 一键构建便携版 release\ClipLine.exe
+├── public/favicon.png              # 浏览器预览标签页图标
+├── vite.config.ts
+├── src/
+│   ├── App.tsx                     # 主界面、快捷键流、原生拖放与状态装配
+│   ├── types.ts                    # 前后端对齐的数据结构类型
+│   ├── index.css                   # Tailwind v4 主题令牌与深/浅纸感样式
+│   ├── hooks/
+│   │   ├── useRackStore.ts         # 串行防抖写盘队列与状态管理
+│   │   ├── useRackWindow.ts        # 窗口展开/收起、延迟控制与焦点联动
+│   │   ├── useRailScroll.ts        # 横向挂绳滚动与定位控制
+│   │   ├── useCardActions.ts       # 卡片增删改、复制/直贴、导入导出与拖放处理
+│   │   ├── useRackActions.ts       # 挂架管理与应用绑定
+│   │   ├── useCardDrag.ts          # 卡片拖拽（同绳排序 + 跨挂杆移动）
+│   │   └── useAsyncListener.ts     # 异步事件订阅（避免监听器泄漏）
+│   ├── lib/
+│   │   ├── bridge.ts               # Tauri IPC 封装
+│   │   ├── devFallback.ts          # 纯浏览器降级预览实现
+│   │   ├── layout.ts               # 挂架布局与几何计算
+│   │   ├── expiry.ts               # 临时卡片过期时间计算
+│   │   ├── pathAndUrl.ts           # 本地路径与链接解析校验
+│   │   ├── sound.ts                # Web Audio API 轻量拟物音效合成
+│   │   └── template.ts             # 变量模板解析（含 date:FORMAT / uuid）
+│   └── components/
+│       ├── RackToolbar.tsx         # 顶部挂杆页签、搜索框与快捷工具栏
+│       ├── RopeBackdrop.tsx        # 晾衣绳与背景视觉层
+│       ├── HangingCard.tsx         # 悬挂卡片渲染组件
+│       ├── Clothespin.tsx          # 木夹/黄铜夹 SVG 组件
+│       ├── ClipboardHistoryPopover.tsx # 待晾晒区（临时剪贴板历史浮层）
+│       ├── CardEditorModal.tsx     # 新建/编辑卡片弹窗（懒加载）
+│       ├── ContextMenu.tsx         # 右键上下文菜单
+│       ├── TrayMenuWindow.tsx      # 自绘托盘右键菜单（独立小窗口）
+│       ├── ModalScrim.tsx          # 弹窗遮罩层
+│       └── SettingsModal.tsx       # 设置弹窗（懒加载）
+└── src-tauri/
+    ├── Cargo.toml
+    ├── tauri.conf.json             # 窗口、CSP、assetProtocol、原生拖放与打包配置
+    ├── tauri.dev.conf.json         # 开发版独立标识与窗口标题配置
+    ├── icons/                      # 应用图标（exe、托盘、安装包）
+    ├── capabilities/               # Tauri v2 最小权限声明
+    └── src/
+        ├── main.rs                 # 二进制入口
+        ├── lib.rs                  # 插件注册、托盘、快捷键与启动装配
+        ├── models.rs               # 数据模型与 AppState
+        ├── storage/                # 模块化存储层（store / settings / media / backup / mod）
+        ├── clipboard.rs            # 剪贴板读写、CF_HDROP 与 15 条内存历史
+        ├── links.rs                # 网页标题异步抓取（3s 超时）
+        ├── window.rs               # 多屏/高 DPI 定位、焦点管理与自动粘贴调度
+        ├── commands.rs             # #[tauri::command] 导出
+        └── platform/
+            ├── mod.rs              # 跨平台抽象与非 Windows fallback
+            └── windows.rs          # Windows API 封装（焦点/SendInput/Hook/剪贴板监听）
+```
+
+---
+
+## 参与贡献与安全隐私
+
+- 欢迎阅读 [贡献指南](./CONTRIBUTING.md) 提交 Issue 或 Pull Request。
+- 版本变更记录详见 [CHANGELOG.md](./CHANGELOG.md)。
+- 本地数据隐私与安全反馈政策详见 [SECURITY.md](./SECURITY.md)。
+
+## 开源协议
+
+本项目基于 [MIT License](./LICENSE) 开源。

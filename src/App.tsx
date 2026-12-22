@@ -1,0 +1,1302 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import type {
+  AppSettings,
+  CardItem,
+  ClipboardHistoryItem,
+  ClipboardHistoryMeta,
+  ImportBackupResult,
+  RackStore,
+} from "./types";
+import { HangingCard } from "./components/HangingCard";
+import { ContextMenu } from "./components/ContextMenu";
+import { RopeBackdrop } from "./components/RopeBackdrop";
+import { RackToolbar } from "./components/RackToolbar";
+import {
+  checkPathsExist,
+  clearClipboardHistory,
+  DEFAULT_SETTINGS,
+  deleteClipboardHistoryItem,
+  deleteImage,
+  deleteStoredFile,
+  getClipboardHistory,
+  getClipboardHistoryMeta,
+  getSettings,
+  getShortcutStatus,
+  importDroppedPaths,
+  isTauriEnv,
+  listenClipboardHistoryMeta,
+  listenDragDrop,
+  listenStoreExternalChanged,
+  loadStore,
+  resolveImageOriginalUrls,
+  resolveImageThumbUrls,
+  saveSettings,
+  setWindowFocusable,
+  toAssetUrl,
+} from "./lib/bridge";
+import {
+  buildCardLayout,
+  CARD_GAP,
+  cardWidth,
+  DRAG_THRESHOLD_PX,
+  findVisibleCardRange,
+  LIFTED_CARD_TOP_Y,
+  RAIL_PAD_X,
+  sampleRopeAtX,
+} from "./lib/layout";
+import { hasTemplateVariables } from "./lib/template";
+import { useAsyncListener } from "./hooks/useAsyncListener";
+import { liftFactor, useCardDrag } from "./hooks/useCardDrag";
+import { insertCardIntoRack, normalizeRackCards, useRackStore } from "./hooks/useRackStore";
+import { NO_OVERLAY, useRackWindow } from "./hooks/useRackWindow";
+import { useRailScroll } from "./hooks/useRailScroll";
+import { makeId, randomClipStyle, randomTilt, useCardActions } from "./hooks/useCardActions";
+import { useRackActions } from "./hooks/useRackActions";
+
+const CardEditorModal = lazy(() =>
+  import("./components/CardEditorModal").then((m) => ({ default: m.CardEditorModal }))
+);
+const DeleteRackModal = lazy(() =>
+  import("./components/DeleteRackModal").then((m) => ({ default: m.DeleteRackModal }))
+);
+const SettingsModal = lazy(() =>
+  import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal }))
+);
+
+export default function App() {
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [clipboardHistoryMeta, setClipboardHistoryMeta] = useState<ClipboardHistoryMeta>({
+    count: 0,
+    revision: 0,
+  });
+  const [clipboardHistory, setClipboardHistory] = useState<ClipboardHistoryItem[]>([]);
+  const [hoverPreview, setHoverPreview] = useState<{
+    card: CardItem;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [imageCache, setImageCache] = useState<Record<string, string>>({});
+  const [originalImageCache, setOriginalImageCache] = useState<Record<string, string>>({});
+  const [pathExistsMap, setPathExistsMap] = useState<Record<string, boolean>>({});
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [copiedCardId, setCopiedCardId] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [externalDragOver, setExternalDragOver] = useState(false);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const hoverPreviewTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const pathCheckCacheRef = useRef<Map<string, { exists: boolean; checkedAt: number }>>(new Map());
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 1700);
+  }, []);
+
+  const clearHoverPreview = useCallback(() => {
+    if (hoverPreviewTimerRef.current) {
+      window.clearTimeout(hoverPreviewTimerRef.current);
+      hoverPreviewTimerRef.current = null;
+    }
+    setHoverPreview(null);
+  }, []);
+
+  const { store, setStore, persistStore } = useRackStore({
+    onSaveError: (msg) => showToast(`保存失败：${msg}`),
+  });
+  const storeRef = useRef<RackStore | null>(store);
+  storeRef.current = store;
+
+  const activeRackId = store?.activeRackId ?? store?.racks[0]?.id ?? "common";
+  const hasMultipleRacks = (store?.racks.length ?? 0) > 1;
+
+  // Precomputed O(N) rack counts & normalized search index (zero per-keystroke allocations)
+  const rackCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    if (!store) return counts;
+    for (const card of store.cards) {
+      counts[card.rackId] = (counts[card.rackId] ?? 0) + 1;
+    }
+    return counts;
+  }, [store]);
+
+  const searchIndex = useMemo(() => {
+    if (!store) return [];
+    return store.cards.map((card) => ({
+      card,
+      haystack: `${card.title}\0${card.content}\0${card.filePath ?? ""}\0${card.fileExt ?? ""}`.toLowerCase(),
+    }));
+  }, [store]);
+
+  const visibleCards = useMemo(() => {
+    if (!store) return [];
+    const q = searchQuery.trim().toLowerCase();
+    const pinned: CardItem[] = [];
+    const normal: CardItem[] = [];
+    if (q) {
+      for (let i = 0; i < searchIndex.length; i++) {
+        const entry = searchIndex[i];
+        if (entry.haystack.includes(q)) {
+          if (entry.card.pinned) pinned.push(entry.card);
+          else normal.push(entry.card);
+        }
+      }
+    } else {
+      for (let i = 0; i < store.cards.length; i++) {
+        const card = store.cards[i];
+        if (card.rackId === activeRackId) {
+          if (card.pinned) pinned.push(card);
+          else normal.push(card);
+        }
+      }
+    }
+    return pinned.length > 0 ? [...pinned, ...normal] : normal;
+  }, [store, searchIndex, activeRackId, searchQuery]);
+
+  const cardLayout = useMemo(() => buildCardLayout(visibleCards), [visibleCards]);
+
+  const visibleCardsRef = useRef<CardItem[]>(visibleCards);
+  visibleCardsRef.current = visibleCards;
+  const activeRackIdRef = useRef<string>(activeRackId);
+  activeRackIdRef.current = activeRackId;
+
+  // Ref bridges so useCardDrag can run before useRackWindow & useCardActions with no circular deps
+  const commitMoveRef = useRef<(rackId: string, fromIdx: number, toIdx: number) => void>(() => {});
+  const dropOnRackRef = useRef<(cardId: string, targetRackId: string) => void>(() => {});
+  const dragActivatedRef = useRef<() => void>(() => {});
+
+  const handleCommitMoveBridge = useCallback(
+    (rackId: string, fromIdx: number, toIdx: number) => commitMoveRef.current(rackId, fromIdx, toIdx),
+    []
+  );
+  const handleDropOnRackBridge = useCallback(
+    (cardId: string, targetRackId: string) => dropOnRackRef.current(cardId, targetRackId),
+    []
+  );
+  const handleDragActivatedBridge = useCallback(() => dragActivatedRef.current(), []);
+
+  const {
+    draggingCardId,
+    dragOffsetX,
+    dragTilt,
+    dragLift,
+    dropRackId,
+    previewShifts,
+    suppressLayout,
+    settleState,
+    isDraggingCard,
+    isCardHeld,
+    handleCardPointerDown,
+    endCardDrag,
+    shouldSuppressClick,
+  } = useCardDrag({
+    searchQuery,
+    visibleCardsRef,
+    activeRackIdRef,
+    cardWidth,
+    cardGap: CARD_GAP,
+    dragThresholdPx: DRAG_THRESHOLD_PX,
+    canDragSingleCard: hasMultipleRacks,
+    onCommitMove: handleCommitMoveBridge,
+    onDropOnRack: handleDropOnRackBridge,
+    onDragActivated: handleDragActivatedBridge,
+  });
+
+  const isDraggingCardRef = useRef(isDraggingCard);
+  isDraggingCardRef.current = isDraggingCard;
+
+  const {
+    expanded,
+    expandedRef,
+    handleVisible,
+    pinnedPanel,
+    setPinnedPanel,
+    setPointerLeft,
+    stageWidth,
+    foregroundProcess,
+    overlay,
+    overlayRef,
+    setOverlay,
+    closeOverlay,
+    openRack,
+    closeRack,
+    onStageExitComplete,
+    canAutoClose,
+    handleHandleMouseEnter,
+    handleHandleMouseLeave,
+  } = useRackWindow({
+    settings,
+    isDraggingCard,
+    isCardHeld,
+    onBeforeClose: () => {
+      endCardDrag();
+      setSearchQuery("");
+      setSelectedCardId(null);
+      clearHoverPreview();
+    },
+    onExpanded: (fgProc) => {
+      if (!fgProc || !storeRef.current) return;
+      const target = fgProc.toLowerCase();
+      const matched = storeRef.current.racks.find((r) =>
+        (r.boundApps ?? []).some((app) => app.toLowerCase() === target)
+      );
+      if (matched && matched.id !== activeRackIdRef.current) {
+        setStore({ ...storeRef.current, activeRackId: matched.id });
+      }
+    },
+  });
+
+  const handleRailReset = useCallback(() => {
+    endCardDrag();
+    if (overlayRef.current.type === "context-menu") {
+      setOverlay(NO_OVERLAY);
+    }
+  }, [endCardDrag, overlayRef, setOverlay]);
+
+  const { railRef, railScrollLeft, scrollEdges, railWidth, isScrolling, handleRailScroll } = useRailScroll({
+    expanded,
+    stageWidth,
+    visibleCardsCount: visibleCards.length,
+    totalContentWidth: cardLayout.totalWidth,
+    activeRackId,
+    searchQuery,
+    onReset: handleRailReset,
+  });
+
+  const actions = useCardActions({
+    store,
+    activeRackId,
+    settings,
+    persistStore,
+    setImageCache,
+    setPathExistsMap,
+    setCopiedCardId,
+    railRef,
+    clearHoverPreview,
+    canAutoClose,
+    closeRack,
+    closeOverlay,
+    showToast,
+  });
+
+  commitMoveRef.current = actions.commitMoveRackCard;
+  dropOnRackRef.current = (cardId, targetRackId) => {
+    const card = visibleCardsRef.current.find((c) => c.id === cardId);
+    if (card) actions.handleMoveCardToRack(card, targetRackId);
+  };
+  dragActivatedRef.current = closeOverlay;
+
+  // Block default WebView2 context menu globally (keep native menu inside text inputs)
+  useEffect(() => {
+    const onGlobalContextMenu = (e: MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest("input, textarea")) return;
+      e.preventDefault();
+    };
+    window.addEventListener("contextmenu", onGlobalContextMenu);
+    return () => window.removeEventListener("contextmenu", onGlobalContextMenu);
+  }, []);
+
+  const reloadStoreAndThumbs = useCallback(async () => {
+    const loaded = await loadStore();
+    let normalizedCards = loaded.cards;
+    for (const rack of loaded.racks) {
+      normalizedCards = normalizeRackCards(normalizedCards, rack.id);
+    }
+    setStore({ ...loaded, cards: normalizedCards });
+    const imageFiles = normalizedCards
+      .map((c) => c.imageFile)
+      .filter((f): f is string => Boolean(f));
+    const [thumbUrls, origUrls] = await Promise.all([
+      resolveImageThumbUrls(imageFiles),
+      resolveImageOriginalUrls(imageFiles),
+    ]);
+    setImageCache(thumbUrls);
+    setOriginalImageCache(origUrls);
+  }, [setStore]);
+
+  const rackActions = useRackActions({
+    store,
+    persistStore,
+    setOverlay,
+    closeOverlay,
+    reloadStoreAndThumbs,
+    showToast,
+  });
+
+  // Initial load: settings, shortcut status, store + thumbnails, clipboard history
+  useEffect(() => {
+    let mounted = true;
+    void (async () => {
+      try {
+        const loadedSettings = await getSettings();
+        if (mounted) setSettings(loadedSettings);
+      } catch {
+        // ignore
+      }
+      try {
+        const status = await getShortcutStatus();
+        if (mounted && !status.registered && status.error) {
+          showToast(status.error);
+        }
+      } catch {
+        // ignore
+      }
+      try {
+        await reloadStoreAndThumbs();
+      } catch (err) {
+        if (mounted) showToast(err instanceof Error ? err.message : String(err));
+      }
+      try {
+        const meta = await getClipboardHistoryMeta();
+        if (mounted) setClipboardHistoryMeta(meta);
+      } catch {
+        // ignore
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [reloadStoreAndThumbs, showToast]);
+
+  useAsyncListener(
+    () => listenClipboardHistoryMeta((meta) => setClipboardHistoryMeta(meta)),
+    []
+  );
+
+  // On-demand fetch of clipboard history items only while the history popover is open
+  useEffect(() => {
+    if (overlay.type !== "history") return;
+    let cancelled = false;
+    void getClipboardHistory().then((items) => {
+      if (!cancelled) setClipboardHistory(items);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [overlay.type, clipboardHistoryMeta.revision]);
+
+  useAsyncListener(
+    () =>
+      listenStoreExternalChanged(() => {
+        void reloadStoreAndThumbs().then(() => showToast("检测到外部同步更新，已重新加载"));
+      }),
+    [reloadStoreAndThumbs, showToast]
+  );
+
+  // Periodically remove expired cards (startup + every 60s)
+  useEffect(() => {
+    if (!store) return;
+    const sweepExpired = () => {
+      const now = Date.now();
+      const expired = store.cards.filter((c) => c.expiresAt && c.expiresAt <= now);
+      if (expired.length === 0) return;
+      for (const c of expired) {
+        if (c.imageFile) void deleteImage(c.imageFile);
+        if (c.kind === "file" && c.filePath && c.storageMode === "managed") {
+          void deleteStoredFile(c.filePath);
+        }
+      }
+      persistStore((prev) => ({
+        ...prev,
+        cards: prev.cards.filter((c) => !c.expiresAt || c.expiresAt > now),
+      }));
+    };
+    sweepExpired();
+    const timer = window.setInterval(sweepExpired, 60_000);
+    return () => window.clearInterval(timer);
+  }, [persistStore, store]);
+
+  // Apply light / dark / system theme
+  useEffect(() => {
+    const apply = (isDark: boolean) => {
+      document.documentElement.dataset.theme = isDark ? "dark" : "light";
+    };
+    if (settings.theme === "dark") {
+      apply(true);
+      return;
+    }
+    if (settings.theme === "light") {
+      apply(false);
+      return;
+    }
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    apply(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => apply(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [settings.theme]);
+
+  // Check file/folder path existence for visible cards only, with a 15s TTL cache
+  useEffect(() => {
+    if (!expanded || visibleCards.length === 0) return;
+    const now = Date.now();
+    const PATH_TTL_MS = 15_000;
+    const stalePaths: string[] = [];
+    const cachedSnapshot: Record<string, boolean> = {};
+    let hasCached = false;
+
+    for (const c of visibleCards) {
+      if ((c.kind !== "file" && c.kind !== "folder") || !c.filePath) continue;
+      const hit = pathCheckCacheRef.current.get(c.filePath);
+      if (hit && now - hit.checkedAt < PATH_TTL_MS) {
+        cachedSnapshot[c.filePath] = hit.exists;
+        hasCached = true;
+      } else if (!stalePaths.includes(c.filePath)) {
+        stalePaths.push(c.filePath);
+      }
+    }
+    if (hasCached) {
+      setPathExistsMap((prev) => ({ ...prev, ...cachedSnapshot }));
+    }
+    if (stalePaths.length === 0) return;
+    let cancelled = false;
+    void checkPathsExist(stalePaths).then((res) => {
+      if (cancelled) return;
+      const ts = Date.now();
+      for (const [p, exists] of Object.entries(res)) {
+        pathCheckCacheRef.current.set(p, { exists, checkedAt: ts });
+      }
+      setPathExistsMap((prev) => ({ ...prev, ...res }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [expanded, visibleCards]);
+
+  useEffect(() => {
+    setSelectedCardId(null);
+  }, [searchQuery]);
+
+  // Keep keyboard-selected card smoothly scrolled into view (supports virtualized off-screen cards)
+  useEffect(() => {
+    if (!selectedCardId || !railRef.current) return;
+    const idx = visibleCards.findIndex((c) => c.id === selectedCardId);
+    if (idx === -1) return;
+    const container = railRef.current;
+    const cardLeft = RAIL_PAD_X + cardLayout.lefts[idx];
+    const cardRight = cardLeft + cardLayout.widths[idx];
+    const viewLeft = container.scrollLeft;
+    const viewRight = viewLeft + container.clientWidth;
+    if (cardLeft < viewLeft + 24) {
+      container.scrollTo({ left: Math.max(0, cardLeft - 36), behavior: "smooth" });
+    } else if (cardRight > viewRight - 24) {
+      container.scrollTo({ left: cardRight - container.clientWidth + 36, behavior: "smooth" });
+    }
+  }, [selectedCardId, visibleCards, cardLayout, railRef]);
+
+  // Keyboard shortcuts while rack is expanded
+  useEffect(() => {
+    if (!expanded) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT";
+      const ov = overlayRef.current.type;
+
+      if (e.key === "Escape") {
+        if (ov === "context-menu") {
+          closeOverlay();
+          return;
+        }
+        if (isDraggingCardRef.current) {
+          endCardDrag();
+          return;
+        }
+        if (ov !== "none") {
+          closeOverlay();
+          return;
+        }
+        if (searchQuery) {
+          setSearchQuery("");
+          searchInputRef.current?.blur();
+          return;
+        }
+        void closeRack();
+        return;
+      }
+
+      if (ov === "settings" || ov === "confirm-delete-rack") return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && !isTyping && ov !== "editor") {
+        e.preventDefault();
+        void actions.handleHangFromClipboard();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && ov !== "editor") {
+        e.preventDefault();
+        void setWindowFocusable(true);
+        searchInputRef.current?.focus();
+        return;
+      }
+
+      if (!isTyping && ov !== "editor" && ov !== "context-menu" && store && /^[1-9]$/.test(e.key)) {
+        const targetRack = store.racks[Number(e.key) - 1];
+        if (targetRack) {
+          setSearchQuery("");
+          setSelectedCardId(null);
+          persistStore((prev) => ({ ...prev, activeRackId: targetRack.id }));
+        }
+        return;
+      }
+
+      if (!isTyping && ov === "none") {
+        const list = visibleCardsRef.current;
+        if (e.key === "Tab" && store && store.racks.length > 1) {
+          e.preventDefault();
+          const curIdx = store.racks.findIndex((r) => r.id === activeRackIdRef.current);
+          const step = e.shiftKey ? -1 : 1;
+          const nextIdx = (curIdx + step + store.racks.length) % store.racks.length;
+          setSearchQuery("");
+          setSelectedCardId(null);
+          persistStore((prev) => ({ ...prev, activeRackId: store.racks[nextIdx].id }));
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "e" && selectedCardId) {
+          const targetCard = list.find((c) => c.id === selectedCardId);
+          if (targetCard) {
+            e.preventDefault();
+            setOverlay({ type: "editor", card: targetCard, rackId: null });
+          }
+          return;
+        }
+        if ((e.key === "Delete" || e.key === "Backspace") && selectedCardId) {
+          const targetCard = list.find((c) => c.id === selectedCardId);
+          if (targetCard) {
+            e.preventDefault();
+            actions.handleDeleteCard(targetCard);
+            setSelectedCardId(null);
+          }
+          return;
+        }
+        if (e.key === "ArrowRight" && list.length > 0) {
+          e.preventDefault();
+          const curIdx = selectedCardId ? list.findIndex((c) => c.id === selectedCardId) : -1;
+          setSelectedCardId(list[curIdx < 0 ? 0 : (curIdx + 1) % list.length].id);
+          return;
+        }
+        if (e.key === "ArrowLeft" && list.length > 0) {
+          e.preventDefault();
+          const curIdx = selectedCardId ? list.findIndex((c) => c.id === selectedCardId) : -1;
+          setSelectedCardId(list[curIdx <= 0 ? list.length - 1 : curIdx - 1].id);
+          return;
+        }
+        if (e.key === "Enter" && selectedCardId) {
+          const targetCard = list.find((c) => c.id === selectedCardId);
+          if (targetCard) {
+            e.preventDefault();
+            void actions.handleActivateCard(targetCard);
+          }
+          return;
+        }
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          void setWindowFocusable(true);
+          setSearchQuery((prev) => prev + e.key);
+          searchInputRef.current?.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    actions,
+    closeOverlay,
+    closeRack,
+    endCardDrag,
+    expanded,
+    overlayRef,
+    persistStore,
+    searchQuery,
+    selectedCardId,
+    setOverlay,
+    store,
+  ]);
+
+  // Tauri v2 native drag & drop listener
+  useAsyncListener(
+    () =>
+      listenDragDrop(async (ev) => {
+        if (isDraggingCardRef.current) return;
+        if (ev.type === "enter" || ev.type === "over") {
+          setExternalDragOver(true);
+          setPointerLeft(false);
+          if (!expandedRef.current) void openRack();
+        } else if (ev.type === "leave") {
+          setExternalDragOver(false);
+          setPointerLeft(true);
+        } else if (ev.type === "drop") {
+          setExternalDragOver(false);
+          const paths = [...new Set(ev.paths ?? [])];
+          if (paths.length === 0) return;
+          try {
+            const imported = await importDroppedPaths(paths);
+            if (imported.length === 0) {
+              showToast("未识别到可挂入的文件或文件夹");
+              return;
+            }
+            const newThumbUrls: Record<string, string> = {};
+            const newCards: CardItem[] = imported.map((item, idx) => {
+              if (item.kind === "image" && item.imageFile && item.thumbPath) {
+                newThumbUrls[item.imageFile] = toAssetUrl(item.thumbPath);
+              }
+              return {
+                id: makeId("card"),
+                rackId: activeRackIdRef.current,
+                kind: item.kind,
+                title: item.name,
+                content: "",
+                imageFile: item.imageFile,
+                filePath: item.filePath,
+                fileExt: item.fileExt,
+                storageMode: item.storageMode,
+                clipStyle: randomClipStyle(),
+                tilt: randomTilt(),
+                pinned: false,
+                createdAt: Date.now() + idx,
+              };
+            });
+            if (Object.keys(newThumbUrls).length > 0) {
+              setImageCache((prev) => ({ ...prev, ...newThumbUrls }));
+            }
+            persistStore((prev) => {
+              let cards = prev.cards;
+              for (const c of newCards) {
+                cards = insertCardIntoRack(cards, c);
+              }
+              return { ...prev, cards };
+            });
+            showToast(
+              newCards.length === 1
+                ? `已挂入「${newCards[0].title}」`
+                : `已挂入 ${newCards.length} 个项目`
+            );
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : "拖入挂起失败");
+          }
+        }
+      }),
+    [expandedRef, openRack, persistStore, setPointerLeft, showToast]
+  );
+
+  const handleHoverPreviewStart = useCallback(
+    (card: CardItem, rect: DOMRect) => {
+      if (hoverPreviewTimerRef.current) {
+        window.clearTimeout(hoverPreviewTimerRef.current);
+        hoverPreviewTimerRef.current = null;
+      }
+      if (card.masked || isDraggingCardRef.current || overlayRef.current.type !== "none") {
+        return;
+      }
+      const isImageCard = card.kind === "image" && Boolean(card.imageFile);
+      const isLongText =
+        card.kind === "text" &&
+        (card.content.length > 60 || hasTemplateVariables(card.content));
+      if (!isImageCard && !isLongText) return;
+
+      if (isImageCard && card.imageFile && !originalImageCache[card.imageFile]) {
+        const file = card.imageFile;
+        void resolveImageOriginalUrls([file]).then((urls) => {
+          if (urls[file]) {
+            setOriginalImageCache((prev) => ({ ...prev, ...urls }));
+          }
+        });
+      }
+
+      const marginX = isImageCard ? 250 : 150;
+      const anchorX = Math.max(marginX, Math.min(window.innerWidth - marginX, rect.left + rect.width / 2));
+      const anchorY = isImageCard ? 46 : Math.min(242, rect.bottom + 8);
+
+      hoverPreviewTimerRef.current = window.setTimeout(() => {
+        if (isDraggingCardRef.current || overlayRef.current.type !== "none") return;
+        setHoverPreview({ card, x: anchorX, y: anchorY });
+      }, isImageCard ? 320 : 450);
+    },
+    [originalImageCache, overlayRef]
+  );
+
+  const handleCardContextMenu = useCallback(
+    (card: CardItem, e: React.MouseEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      clearHoverPreview();
+      endCardDrag();
+      setOverlay({
+        type: "context-menu",
+        menu: { kind: "card", x: e.clientX, y: e.clientY, card },
+      });
+    },
+    [clearHoverPreview, endCardDrag, setOverlay]
+  );
+
+  const handleCopyCard = useCallback(
+    (c: CardItem, shiftKey?: boolean) => {
+      void actions.handleActivateCard(c, shiftKey);
+    },
+    [actions]
+  );
+
+  const handleEditCard = useCallback(
+    (c: CardItem) => {
+      setOverlay({ type: "editor", card: c, rackId: null });
+    },
+    [setOverlay]
+  );
+
+  // O(log N) horizontal virtualization (for large racks > 24 cards) + O(1) rope LUT sampling
+  const virtualWindow = useMemo(() => {
+    const n = visibleCards.length;
+    if (n === 0) {
+      return {
+        isVirtualized: false,
+        startIdx: 0,
+        endIdx: -1,
+        leftSpacerW: 0,
+        rightSpacerW: 0,
+        metrics: [] as { arcY: number; arcAngle: number }[],
+      };
+    }
+    const { lefts, widths, totalWidth } = cardLayout;
+    const viewportW = railWidth || stageWidth;
+    const fitsStage = totalWidth + RAIL_PAD_X * 2 <= viewportW;
+    const isVirtualized = !fitsStage && n > 24;
+
+    let startIdx = 0;
+    let endIdx = n - 1;
+    if (isVirtualized) {
+      [startIdx, endIdx] = findVisibleCardRange(lefts, widths, railScrollLeft, viewportW, 480);
+      if (draggingCardId) {
+        const di = visibleCards.findIndex((c) => c.id === draggingCardId);
+        if (di !== -1) {
+          if (di < startIdx) startIdx = di;
+          if (di > endIdx) endIdx = di;
+        }
+      }
+      if (settleState) {
+        const si = visibleCards.findIndex((c) => c.id === settleState.id);
+        if (si !== -1) {
+          if (si < startIdx) startIdx = si;
+          if (si > endIdx) endIdx = si;
+        }
+      }
+    }
+
+    const leftSpacerW = startIdx > 0 ? Math.max(0, lefts[startIdx] - CARD_GAP) : 0;
+    const rightSpacerW =
+      endIdx < n - 1 ? Math.max(0, totalWidth - (lefts[endIdx] + widths[endIdx]) - CARD_GAP) : 0;
+    const originX = fitsStage ? (viewportW - totalWidth) / 2 : RAIL_PAD_X - railScrollLeft;
+
+    const metrics: { arcY: number; arcAngle: number }[] = new Array(endIdx - startIdx + 1);
+    for (let i = startIdx; i <= endIdx; i++) {
+      const card = visibleCards[i];
+      const baseCenterX = originX + lefts[i] + widths[i] / 2;
+      const liveShiftX =
+        draggingCardId === card.id
+          ? dragOffsetX
+          : settleState?.id === card.id
+            ? settleState.x
+            : (previewShifts[card.id] ?? 0);
+      const { y, angle } = sampleRopeAtX(baseCenterX + liveShiftX, stageWidth);
+      const lift = draggingCardId === card.id ? dragLift : 0;
+      const carried = liftFactor(lift);
+      metrics[i - startIdx] = {
+        arcY: Number(((y - 6) * (1 - carried) + LIFTED_CARD_TOP_Y * carried).toFixed(1)),
+        arcAngle: Number((angle * (1 - carried)).toFixed(2)),
+      };
+    }
+
+    return { isVirtualized, startIdx, endIdx, leftSpacerW, rightSpacerW, metrics };
+  }, [
+    visibleCards,
+    cardLayout,
+    railScrollLeft,
+    draggingCardId,
+    dragOffsetX,
+    dragLift,
+    previewShifts,
+    settleState,
+    railWidth,
+    stageWidth,
+  ]);
+
+  const handleBackdropClick = (e: React.MouseEvent) => {
+    if (
+      e.target === e.currentTarget &&
+      !pinnedPanel &&
+      overlay.type === "none" &&
+      !shouldSuppressClick()
+    ) {
+      void closeRack();
+    }
+  };
+
+  const dragEnabled = !searchQuery.trim() && (visibleCards.length > 1 || hasMultipleRacks);
+
+  return (
+    <div className="relative w-full h-full flex flex-col items-center bg-transparent">
+      {!expanded && handleVisible && (
+        <motion.div
+          key="handle"
+          initial={{ opacity: 0, y: -6 }}
+          animate={{
+            opacity: 1,
+            y: 0,
+            transition: { duration: 0.16, ease: [0.16, 1, 0.3, 1] },
+          }}
+          style={{ willChange: "transform, opacity" }}
+          onMouseEnter={handleHandleMouseEnter}
+          onMouseLeave={handleHandleMouseLeave}
+          onClick={() => void openRack()}
+          onWheel={(e) => {
+            if (e.deltaY > 0) void openRack();
+          }}
+          onDragEnter={(e) => {
+            e.preventDefault();
+            void openRack();
+          }}
+          onDragOver={(e) => e.preventDefault()}
+          title={`ClipLine · 悬停、点击或按 ${settings.shortcut} 呼出`}
+          className="group absolute top-0 left-1/2 -translate-x-1/2 z-40 cursor-pointer px-4 pb-2"
+        >
+          <div className="h-[11px] w-[112px] rounded-b-[9px] border-x border-b border-hairline bg-handle-bg shadow-[0_2px_6px_rgba(28,27,24,0.1)] backdrop-blur-md flex items-center justify-center transition-all duration-200 ease-out group-hover:h-[15px] group-hover:w-[132px] group-hover:bg-paper">
+            <span className="w-7 h-[2px] rounded-full bg-ink/30 group-hover:w-9 group-hover:bg-accent transition-all duration-200" />
+          </div>
+        </motion.div>
+      )}
+
+      <AnimatePresence onExitComplete={onStageExitComplete}>
+        {expanded && (
+          <motion.section
+            key="frameless-stage"
+            initial={{ opacity: 0, y: -14, scale: 0.988 }}
+            animate={{
+              opacity: 1,
+              y: 0,
+              scale: 1,
+              transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] },
+            }}
+            exit={{
+              opacity: 0,
+              y: -12,
+              scale: 0.99,
+              transition: { duration: 0.11, ease: [0.4, 0, 1, 1] },
+            }}
+            style={{ width: stageWidth, willChange: "transform, opacity", transformOrigin: "50% 0%" }}
+            onMouseEnter={() => setPointerLeft(false)}
+            onMouseLeave={() => {
+              if (overlayRef.current.type === "none") setPointerLeft(true);
+            }}
+            onDragOver={
+              isTauriEnv()
+                ? undefined
+                : (e) => {
+                    e.preventDefault();
+                    if (!isDraggingCardRef.current) setExternalDragOver(true);
+                  }
+            }
+            onDragLeave={
+              isTauriEnv()
+                ? undefined
+                : (e) => {
+                    if (e.currentTarget === e.target) setExternalDragOver(false);
+                  }
+            }
+            onDrop={
+              isTauriEnv()
+                ? undefined
+                : (e) => {
+                    e.preventDefault();
+                    setExternalDragOver(false);
+                    if (!isDraggingCardRef.current) void actions.handleBrowserDrop(e);
+                  }
+            }
+            onContextMenu={(e) => {
+              if ((e.target as HTMLElement | null)?.closest("input, textarea")) return;
+              e.preventDefault();
+              setOverlay({
+                type: "context-menu",
+                menu: { kind: "canvas", x: e.clientX, y: e.clientY },
+              });
+            }}
+            onClick={handleBackdropClick}
+            className="relative h-[380px] bg-transparent overflow-visible"
+          >
+            <RopeBackdrop stageWidth={stageWidth} highlighted={externalDragOver} />
+
+            <RackToolbar
+              racks={store?.racks ?? []}
+              rackCounts={rackCounts}
+              activeRackId={activeRackId}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              searchInputRef={searchInputRef}
+              onSearchFocus={() => void setWindowFocusable(true)}
+              onSearchBlur={() => {
+                if (!expandedRef.current && overlayRef.current.type === "none") {
+                  void setWindowFocusable(false);
+                }
+              }}
+              onSearchSubmit={() => {
+                if (visibleCards[0]) {
+                  void actions.handleActivateCard(visibleCards[0]);
+                } else if (searchQuery.trim()) {
+                  const initialContent = searchQuery.trim();
+                  setSearchQuery("");
+                  setOverlay({ type: "editor", card: null, rackId: null, initialContent });
+                }
+              }}
+              overlay={overlay}
+              onSelectRack={(rackId) => {
+                setSearchQuery("");
+                persistStore((prev) => ({ ...prev, activeRackId: rackId }));
+              }}
+              onRackContextMenu={(rack, e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setOverlay({
+                  type: "context-menu",
+                  menu: { kind: "rack", x: e.clientX, y: e.clientY, rack },
+                });
+              }}
+              onStartAddRack={() => setOverlay({ type: "add-rack" })}
+              onCommitAddRack={(name) => rackActions.handleAddRack(name)}
+              onCommitRenameRack={(rackId, name) => rackActions.handleCommitRenameRack(rackId, name)}
+              onCancelRackInput={closeOverlay}
+              onRemoveRack={rackActions.handleRemoveRack}
+              isDraggingCard={isDraggingCard}
+              hasMultipleRacks={hasMultipleRacks}
+              dropRackId={dropRackId}
+              clipboardHistoryCount={clipboardHistoryMeta.count}
+              clipboardHistory={clipboardHistory}
+              onToggleHistory={() =>
+                setOverlay((prev) => (prev.type === "history" ? NO_OVERLAY : { type: "history" }))
+              }
+              onCloseHistory={closeOverlay}
+              onClearHistory={() => void clearClipboardHistory()}
+              onCopyHistoryItem={(item) => void actions.handleCopyHistoryItem(item)}
+              onPromoteHistoryItem={(item) => void actions.handlePromoteHistoryItem(item)}
+              onDeleteHistoryItem={(id) => void deleteClipboardHistoryItem(id)}
+              onHangFromClipboard={() => void actions.handleHangFromClipboard()}
+              onNewCard={() => setOverlay({ type: "editor", card: null, rackId: null })}
+              onOpenSettings={() => setOverlay({ type: "settings" })}
+              pinnedPanel={pinnedPanel}
+              onTogglePinPanel={() => setPinnedPanel((p) => !p)}
+              onCloseRack={() => void closeRack()}
+            />
+
+            {/* Frameless cards hanging directly along the curved rope */}
+            <div
+              ref={railRef}
+              onScroll={handleRailScroll}
+              onClick={handleBackdropClick}
+              className={`rail-scroll absolute inset-0 z-20 flex items-start overflow-x-auto overflow-y-visible ${
+                scrollEdges.left && scrollEdges.right
+                  ? "rail-fade-both"
+                  : scrollEdges.left
+                    ? "rail-fade-left"
+                    : scrollEdges.right
+                      ? "rail-fade-right"
+                      : ""
+              }`}
+            >
+              {visibleCards.length > 0 ? (
+                <motion.div
+                  key={searchQuery.trim() ? "__search__" : activeRackId}
+                  initial={{ opacity: 0, y: -3 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ type: "spring", stiffness: 460, damping: 36, mass: 0.8 }}
+                  className="min-w-full w-max flex shrink-0"
+                >
+                  <div className="relative flex items-start gap-[20px] mx-auto shrink-0 px-[52px]">
+                    {virtualWindow.leftSpacerW > 0 && (
+                      <div
+                        aria-hidden="true"
+                        className="shrink-0 pointer-events-none"
+                        style={{ width: virtualWindow.leftSpacerW, height: 1 }}
+                      />
+                    )}
+                    {(() => {
+                      const renderedCards =
+                        virtualWindow.endIdx >= virtualWindow.startIdx
+                          ? visibleCards
+                              .slice(virtualWindow.startIdx, virtualWindow.endIdx + 1)
+                              .map((card, offset) => {
+                                const metric = virtualWindow.metrics[offset] ?? {
+                                  arcY: 66,
+                                  arcAngle: 0,
+                                };
+                                const isCardDragging = draggingCardId === card.id;
+                                const isCardSettling = settleState?.id === card.id;
+                                const shiftX = isCardSettling
+                                  ? settleState!.x
+                                  : (previewShifts[card.id] ?? 0);
+                                const isPathMissing =
+                                  (card.kind === "file" || card.kind === "folder") &&
+                                  Boolean(card.filePath) &&
+                                  pathExistsMap[card.filePath!] === false;
+                                return (
+                                  <HangingCard
+                                    key={card.id}
+                                    card={card}
+                                    imageUrl={card.imageFile ? imageCache[card.imageFile] : undefined}
+                                    isCopied={copiedCardId === card.id}
+                                    isSelected={selectedCardId === card.id}
+                                    isPathMissing={isPathMissing}
+                                    isDragging={isCardDragging}
+                                    dragOffsetX={isCardDragging ? dragOffsetX : 0}
+                                    shiftX={shiftX}
+                                    snapX={isCardSettling}
+                                    disableLayout={isDraggingCard || suppressLayout || virtualWindow.isVirtualized}
+                                    isScrolling={isScrolling}
+                                    dragTilt={isCardDragging ? dragTilt : 0}
+                                    dragLift={isCardDragging ? dragLift : 0}
+                                    arcY={metric.arcY}
+                                    arcAngle={metric.arcAngle}
+                                    dragEnabled={dragEnabled}
+                                    onCopy={handleCopyCard}
+                                    onEdit={handleEditCard}
+                                    onDelete={actions.handleDeleteCard}
+                                    onTogglePin={actions.handleTogglePinCard}
+                                    onCardPointerDown={handleCardPointerDown}
+                                    onCardContextMenu={handleCardContextMenu}
+                                    onHoverPreviewStart={handleHoverPreviewStart}
+                                    onHoverPreviewEnd={clearHoverPreview}
+                                    shouldSuppressClick={shouldSuppressClick}
+                                  />
+                                );
+                              })
+                          : null;
+                      return virtualWindow.isVirtualized ? (
+                        renderedCards
+                      ) : (
+                        <AnimatePresence initial={false}>{renderedCards}</AnimatePresence>
+                      );
+                    })()}
+                    {virtualWindow.rightSpacerW > 0 && (
+                      <div
+                        aria-hidden="true"
+                        className="shrink-0 pointer-events-none"
+                        style={{ width: virtualWindow.rightSpacerW, height: 1 }}
+                      />
+                    )}
+                  </div>
+                </motion.div>
+              ) : (
+                <div className="w-full pt-[92px] flex justify-center pointer-events-none">
+                  <div className="pointer-events-auto floating-toolbar rounded-[12px] px-5 py-3 flex items-center gap-3 text-[12px] text-ink-secondary">
+                    <span className="font-medium text-ink">
+                      {searchQuery ? "未找到匹配内容" : "空绳"}
+                    </span>
+                    <span className="text-ink-muted/40">·</span>
+                    {searchQuery ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const initialContent = searchQuery.trim();
+                            setSearchQuery("");
+                            setOverlay({ type: "editor", card: null, rackId: null, initialContent });
+                          }}
+                          className="text-accent font-medium hover:underline underline-offset-4"
+                        >
+                          按 Enter 新建卡片
+                        </button>
+                        <span className="text-ink-muted/40">·</span>
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery("")}
+                          className="text-ink-muted hover:text-ink hover:underline underline-offset-4"
+                        >
+                          清空搜索
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-ink-muted">拖入图文/文档，或按 Ctrl+V</span>
+                        <button
+                          type="button"
+                          onClick={() => setOverlay({ type: "editor", card: null, rackId: null })}
+                          className="text-accent font-medium hover:underline underline-offset-4"
+                        >
+                          新建卡片
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <AnimatePresence>
+              {externalDragOver && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  className="pointer-events-none absolute top-[84px] left-1/2 -translate-x-1/2 z-40 rounded-full bg-accent text-ink-inverse px-4 py-1.5 text-[12px] font-medium shadow-[0_8px_22px_rgba(44,74,99,0.35)]"
+                >
+                  松开即可挂上挂绳
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <AnimatePresence>
+              {toast && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 4 }}
+                  transition={{ duration: 0.14 }}
+                  className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-40 rounded-[8px] bg-ink text-ink-inverse px-3 py-1 text-[11.5px] tracking-[0.01em] shadow-[0_6px_18px_rgba(28,27,24,0.22)]"
+                >
+                  {toast}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <AnimatePresence>
+              {hoverPreview && !hoverPreview.card.masked && (
+                <motion.div
+                  key={hoverPreview.card.id}
+                  initial={{ opacity: 0, y: -4, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                  transition={{ duration: 0.14 }}
+                  style={{
+                    left: hoverPreview.x,
+                    top: hoverPreview.y,
+                    transform: "translateX(-50%)",
+                    backgroundColor: "var(--color-paper)",
+                    color: "var(--color-ink)",
+                  }}
+                  className={`pointer-events-none fixed z-[60] rounded-[10px] border border-[var(--color-hairline)] shadow-[0_10px_20px_-8px_rgba(24,22,18,0.24)] ${
+                    hoverPreview.card.kind === "image"
+                      ? "p-1.5 max-w-[480px]"
+                      : "p-2.5 max-w-[300px]"
+                  }`}
+                >
+                  {hoverPreview.card.kind === "image" && hoverPreview.card.imageFile ? (
+                    <img
+                      src={
+                        originalImageCache[hoverPreview.card.imageFile] ??
+                        imageCache[hoverPreview.card.imageFile]
+                      }
+                      alt={hoverPreview.card.title}
+                      className="block max-w-[468px] max-h-[304px] w-auto h-auto rounded-[7px] object-contain"
+                    />
+                  ) : (
+                    <p className="text-[11.5px] leading-[1.55] whitespace-pre-wrap break-words max-h-[110px] overflow-hidden text-[var(--color-ink-secondary)]">
+                      {hoverPreview.card.content}
+                    </p>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.section>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {overlay.type === "context-menu" && store && (
+          <ContextMenu
+            menu={overlay.menu}
+            racks={store.racks}
+            pinnedPanel={pinnedPanel}
+            foregroundProcess={foregroundProcess}
+            onClose={closeOverlay}
+            onPointerEnter={() => setPointerLeft(false)}
+            onPointerLeave={() => setPointerLeft(true)}
+            cardActions={{
+              onCopy: (c) => void actions.handleActivateCard(c),
+              onCopyTarget: (c) => void actions.handleCopyCardTarget(c),
+              onCopyFile: (c) => void actions.handleCopyFileCard(c),
+              onOpen: (c) => void actions.handleOpenCard(c),
+              onRevealInExplorer: (c) => void actions.handleRevealInExplorer(c),
+              onConvertToManaged: (c) => void actions.handleConvertToManaged(c),
+              onRelocatePath: (c) => void actions.handleRelocateCardPath(c),
+              onEdit: (c) => setOverlay({ type: "editor", card: c, rackId: null }),
+              onTogglePin: actions.handleTogglePinCard,
+              onToggleMask: actions.handleToggleMaskCard,
+              onSetExpiry: actions.handleSetCardExpiry,
+              onToggleClipStyle: actions.handleToggleClipStyle,
+              onMoveToRack: actions.handleMoveCardToRack,
+              onDelete: actions.handleDeleteCard,
+            }}
+            rackActions={{
+              onRename: (rack) => setOverlay({ type: "rename-rack", rack }),
+              onNewCard: (rackId) => setOverlay({ type: "editor", card: null, rackId }),
+              onToggleBindApp: rackActions.handleToggleBindApp,
+              onExportRack: (rack) => void rackActions.handleExportRack(rack),
+              onRemove: rackActions.handleRemoveRack,
+            }}
+            canvasActions={{
+              onHangFromClipboard: () => void actions.handleHangFromClipboard(),
+              onNewCard: () => setOverlay({ type: "editor", card: null, rackId: null }),
+              onImportRack: () => void rackActions.handleImportRack(),
+              onTogglePinPanel: () => setPinnedPanel((p) => !p),
+              onCloseRack: () => void closeRack(),
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {overlay.type === "editor" && store && (
+            <CardEditorModal
+              racks={store.racks}
+              defaultRackId={overlay.rackId ?? activeRackId}
+              editingCard={overlay.card}
+              initialContent={overlay.initialContent}
+              initialImageUrl={
+                overlay.card?.imageFile
+                  ? (originalImageCache[overlay.card.imageFile] ??
+                    imageCache[overlay.card.imageFile])
+                  : undefined
+              }
+              onClose={closeOverlay}
+              onSave={actions.handleSaveCard}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {overlay.type === "settings" && (
+            <SettingsModal
+              settings={settings}
+              onClose={closeOverlay}
+              onSaveSettings={async (next) => {
+                const saved = await saveSettings(next);
+                setSettings(saved);
+                return saved;
+              }}
+              onSettingsUpdated={(next) => setSettings(next)}
+              onDataChanged={async (imported?: ImportBackupResult) => {
+                if (imported) setSettings(imported.settings);
+                await reloadStoreAndThumbs();
+              }}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {overlay.type === "confirm-delete-rack" && store && (
+            <DeleteRackModal
+              rack={overlay.rack}
+              cardCount={store.cards.filter((c) => c.rackId === overlay.rack.id).length}
+              otherRacks={store.racks.filter((r) => r.id !== overlay.rack.id)}
+              onClose={closeOverlay}
+              onConfirm={rackActions.handleConfirmRemoveRack}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
+    </div>
+  );
+}

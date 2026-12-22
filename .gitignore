@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Frontend & Tauri build outputs
+dist/
+release/
+src-tauri/target/
+*.exe
+
+# Local logo archives & legacy backups
+logo/*.zip
+logo/default-icons-backup/
+
+# Local scratch / IDE / OS files
+.DS_Store
+Thumbs.db
+.mimosa/
+Microsoft/
+.vscode/
+*.log
+*.local
