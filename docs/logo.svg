@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <!-- Warm Ivory Squircle Base -->
+  <rect x="28" y="28" width="456" height="456" rx="108" fill="#FAF8F3" stroke="#E9E4D8" stroke-width="2"/>
+
+  <!-- Catenary Hanging Line -->
+  <path d="M 96 128 Q 256 218 416 128" stroke="#181814" stroke-width="12.5" stroke-linecap="round" fill="none"/>
+
+  <!-- Back Card (Warm Sand-Beige) -->
+  <g transform="translate(295 288) rotate(-9)">
+    <rect x="-71" y="-94" width="142" height="188" rx="18" fill="#E3DBCE"/>
+  </g>
+
+  <!-- Front Card (Crisp Ivory Fill + Deep Ink Outline) -->
+  <g transform="translate(218 294) rotate(10)">
+    <rect x="-72" y="-95" width="144" height="190" rx="18" fill="#FAF8F3" stroke="#181814" stroke-width="12.5"/>
+  </g>
+
+  <!-- Brushed Brass Capsule Clip -->
+  <g transform="translate(234 196) rotate(10)">
+    <rect x="-17.5" y="-43" width="35" height="86" rx="17.5" fill="#CA9138"/>
+  </g>
+</svg>
