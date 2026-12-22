@@ -249,6 +249,16 @@ pub struct LinkMetadata {
     pub title: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub has_update: bool,
+    pub release_url: String,
+    pub release_notes: Option<String>,
+}
+
 pub struct AppState {
     pub prev_foreground_hwnd: Mutex<Option<isize>>,
     pub shortcut_status: Mutex<ShortcutStatus>,

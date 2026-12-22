@@ -153,6 +153,7 @@ pub fn run() {
             commands::copy_clipboard_history_item,
             commands::promote_clipboard_history_item,
             commands::fetch_link_metadata,
+            commands::check_for_updates,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

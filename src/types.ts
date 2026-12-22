@@ -89,6 +89,14 @@ export interface LinkMetadata {
   title: string;
 }
 
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion?: string | null;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  releaseNotes?: string | null;
+}
+
 export interface ClipboardPayload {
   kind: "text" | "image" | "file" | "folder" | "link" | "empty";
   text?: string;

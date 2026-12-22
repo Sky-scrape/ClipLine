@@ -14,6 +14,7 @@ import type {
   RackStore,
   SavedImageResult,
   ShortcutStatus,
+  UpdateCheckResult,
 } from "../types";
 import { DEFAULT_SETTINGS, devFallback } from "./devFallback";
 import { extractDomain } from "./pathAndUrl";
@@ -370,8 +371,24 @@ export async function listenClipboardHistoryMeta(
   );
 }
 
+export const APP_VERSION = "0.1.0";
+export const GITHUB_REPO_URL = "https://github.com/Sky-scrape/ClipLine";
+
 export async function fetchLinkMetadata(url: string): Promise<LinkMetadata> {
   return isTauriEnv()
     ? invoke<LinkMetadata>("fetch_link_metadata", { url })
     : { url: url.trim(), title: extractDomain(url) };
+}
+
+export async function checkForUpdates(): Promise<UpdateCheckResult> {
+  if (isTauriEnv()) {
+    return invoke<UpdateCheckResult>("check_for_updates");
+  }
+  return {
+    currentVersion: APP_VERSION,
+    latestVersion: null,
+    hasUpdate: false,
+    releaseUrl: `${GITHUB_REPO_URL}/releases`,
+    releaseNotes: null,
+  };
 }

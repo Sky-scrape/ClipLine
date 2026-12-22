@@ -3,7 +3,7 @@ use crate::links;
 use crate::models::{
     AppSettings, AppState, ClipboardHistoryItem, ClipboardHistoryMeta, ClipboardPayload,
     ImportBackupResult, ImportedDropItem, LinkMetadata, PickedPathResult, RackExpandResult,
-    RackStore, SavedImageResult, ShortcutStatus,
+    RackStore, SavedImageResult, ShortcutStatus, UpdateCheckResult,
 };
 use crate::platform;
 use crate::storage::{self, path_display_name};
@@ -527,6 +527,14 @@ pub async fn fetch_link_metadata(url: String) -> Result<LinkMetadata, String> {
     tauri::async_runtime::spawn_blocking(move || links::fetch_link_metadata(&url))
         .await
         .map_err(|e| format!("获取网页标题失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn check_for_updates(app: AppHandle) -> Result<UpdateCheckResult, String> {
+    let current_version = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || links::check_for_updates(&current_version))
+        .await
+        .map_err(|e| format!("检查更新失败: {e}"))?
 }
 
 #[cfg(test)]

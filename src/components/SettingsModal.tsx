@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
+  CheckCircle2,
   Download,
+  ExternalLink,
   FolderSync,
   Keyboard,
+  RefreshCw,
   RotateCcw,
+  Sparkles,
   Upload,
   X,
 } from "lucide-react";
@@ -13,13 +17,18 @@ import type {
   HandlePosition,
   ImportBackupResult,
   ThemeMode,
+  UpdateCheckResult,
 } from "../types";
 import {
+  APP_VERSION,
+  GITHUB_REPO_URL,
   changeDataDir,
+  checkForUpdates,
   exportBackupZip,
   importBackupZip,
   isTauriEnv,
   listenShortcutCapture,
+  openPath,
   pickDataDir,
   setShortcutRecording,
 } from "../lib/bridge";
@@ -90,6 +99,9 @@ export function SettingsModal({
   const [pendingDataDir, setPendingDataDir] = useState<string | null | undefined>(
     undefined
   );
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [updateError, setUpdateError] = useState<string>("");
 
   const update = async (patch: Partial<AppSettings>) => {
     setShortcutError("");
@@ -219,6 +231,33 @@ export function SettingsModal({
       onToast(err instanceof Error ? err.message : "导入备份包失败");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true);
+    setUpdateError("");
+    try {
+      const result = await checkForUpdates();
+      setUpdateResult(result);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === "string"
+            ? err
+            : "检查更新失败，请稍后重试";
+      setUpdateError(msg);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleOpenExternalUrl = async (url: string) => {
+    try {
+      await openPath(url);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "打开链接失败");
     }
   };
 
@@ -507,6 +546,96 @@ export function SettingsModal({
                 <Upload className="w-3.5 h-3.5" />
                 导入备份包
               </button>
+            </div>
+          </section>
+
+          <div className="h-px bg-[var(--color-hairline)]" />
+
+          {/* 关于与更新 */}
+          <section>
+            <div className={sectionTitle}>关于与更新</div>
+            <div className="rounded-[8px] border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[12px] font-medium text-[var(--color-ink)]">
+                      ClipLine
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-[5px] text-[10px] font-mono bg-[var(--color-paper)] border border-[var(--color-hairline)] text-[var(--color-ink-secondary)]">
+                      v{updateResult?.currentVersion ?? APP_VERSION}
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] text-[var(--color-ink-muted)] mt-0.5">
+                    开源桌面顶栏挂绳工具 · MIT License
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={checkingUpdate}
+                    onClick={() => void handleCheckUpdates()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] text-[11px] font-medium border border-[var(--color-hairline)] bg-[var(--color-paper)] text-[var(--color-ink)] hover:border-[var(--color-accent)]/60 disabled:opacity-60 transition-colors"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${checkingUpdate ? "animate-spin" : ""}`}
+                    />
+                    {checkingUpdate ? "检查中…" : "检查更新"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenExternalUrl(GITHUB_REPO_URL)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] text-[11px] font-medium border border-[var(--color-hairline)] bg-[var(--color-paper)] text-[var(--color-ink)] hover:border-[var(--color-accent)]/60 transition-colors"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    GitHub
+                  </button>
+                </div>
+              </div>
+
+              {updateResult && updateResult.hasUpdate && updateResult.latestVersion && (
+                <div className="rounded-[6px] border border-[var(--color-accent)]/35 bg-[var(--color-paper)] px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center gap-1.5 min-w-0 text-[var(--color-ink)]">
+                    <Sparkles className="w-3.5 h-3.5 text-[var(--color-accent)] shrink-0" />
+                    <span className="truncate">
+                      发现新版本 <strong className="font-mono">v{updateResult.latestVersion}</strong>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenExternalUrl(updateResult.releaseUrl)}
+                    className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-[5px] bg-[var(--color-accent)] text-white text-[11px] font-medium hover:opacity-90 transition-opacity"
+                  >
+                    前往下载
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              )}
+
+              {updateResult && !updateResult.hasUpdate && updateResult.latestVersion && (
+                <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-400 px-0.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>已是最新版本（v{updateResult.currentVersion}）</span>
+                </div>
+              )}
+
+              {updateResult && !updateResult.latestVersion && (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--color-ink-muted)] px-0.5">
+                  <span>暂未发布线上版本，可在 GitHub 查看最新动态</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenExternalUrl(updateResult.releaseUrl)}
+                    className="shrink-0 text-[var(--color-accent)] hover:underline"
+                  >
+                    查看 Releases
+                  </button>
+                </div>
+              )}
+
+              {updateError && (
+                <div className="text-[11px] text-rose-600 dark:text-rose-400 px-0.5">
+                  {updateError}
+                </div>
+              )}
             </div>
           </section>
         </div>
