@@ -8,7 +8,7 @@
 A lightweight top-of-screen rack for your text, links, images, files and folders — one pull away, one click to paste.</p>
 
 <p>
-  <a href="https://github.com/Sky-scrape/ClipLine/releases"><img alt="Version" src="https://img.shields.io/badge/version-v0.1.0-2C4A63?style=flat-square" /></a>
+  <a href="https://github.com/Sky-scrape/ClipLine/releases"><img alt="Version" src="https://img.shields.io/github/v/release/Sky-scrape/ClipLine?style=flat-square&color=2C4A63" /></a>
   <a href="./LICENSE"><img alt="License" src="https://img.shields.io/github/license/Sky-scrape/ClipLine?style=flat-square&color=8A6D53" /></a>
   <a href="https://github.com/Sky-scrape/ClipLine/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Sky-scrape/ClipLine/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-5D7A68?style=flat-square" />
@@ -48,7 +48,7 @@ Clipboard history keeps piling up. The things you actually reuse every day get b
 
 <div align="center">
 
-[![Download for Windows](https://img.shields.io/badge/Download-Windows%2010%20%2F%2011-2C4A63?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Sky-scrape/ClipLine/releases)
+[![Download for Windows](https://img.shields.io/badge/Download-Windows%2010%20%2F%2011-2C4A63?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Sky-scrape/ClipLine/releases/latest)
 
 </div>
 
