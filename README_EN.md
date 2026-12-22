@@ -6,9 +6,7 @@ A lightweight, always-available top-of-screen desktop clothesline rack built wit
 
 ClipLine docks as a minimal handle at the top edge of your screen. Hover, click, or press `Alt + Space` (customizable) to pull down a clothesline rack where your frequent text snippets, dynamic templates, web links, images, files, and folders hang on wooden/brass clothespins—ready for one-click auto-paste and instant auto-collapse.
 
-<!-- After recording a demo GIF, place it at docs/preview.gif and uncomment:
 ![ClipLine Preview](./docs/preview.gif)
--->
 
 ---
 
