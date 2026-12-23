@@ -35,6 +35,9 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
             let app_handle = app.handle().clone();
             let settings = storage::load_settings(&app_handle).unwrap_or_default();
             storage::allow_images_asset_scope(&app_handle);

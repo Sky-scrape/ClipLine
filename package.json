@@ -16,7 +16,8 @@
     "snippets",
     "productivity",
     "desktop-app",
-    "windows"
+    "windows",
+    "macos"
   ],
   "type": "module",
   "scripts": {

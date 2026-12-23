@@ -6,7 +6,7 @@ authors = ["Sky-scrape"]
 license = "MIT"
 homepage = "https://github.com/Sky-scrape/ClipLine"
 repository = "https://github.com/Sky-scrape/ClipLine"
-keywords = ["tauri", "clipboard", "snippets", "productivity", "windows"]
+keywords = ["tauri", "clipboard", "snippets", "productivity", "windows", "macos"]
 edition = "2021"
 
 [lib]
@@ -45,6 +45,25 @@ windows-sys = { version = "0.59", features = [
   "Win32_System_Threading",
   "Win32_UI_Shell",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = [
+  "NSArray",
+  "NSGeometry",
+  "NSObject",
+  "NSString",
+  "NSURL",
+] }
+objc2-app-kit = { version = "0.3", features = [
+  "NSApplication",
+  "NSEvent",
+  "NSPasteboard",
+  "NSRunningApplication",
+  "NSScreen",
+  "NSWorkspace",
+] }
+core-graphics = "0.25"
 
 [profile.release]
 opt-level = 3

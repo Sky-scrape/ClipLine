@@ -33,6 +33,7 @@ import {
   setShortcutRecording,
 } from "../lib/bridge";
 import { useAsyncListener } from "../hooks/useAsyncListener";
+import { DEFAULT_DATA_DIR_LABEL, formatShortcutForDisplay } from "../lib/platform";
 import { ModalScrim } from "./ModalScrim";
 
 interface SettingsModalProps {
@@ -313,7 +314,7 @@ export function SettingsModal({
                 }`}
               >
                 <Keyboard className="w-3 h-3" />
-                <span>{recordingShortcut ? "请按下组合键…" : settings.shortcut}</span>
+                <span>{recordingShortcut ? "请按下组合键…" : formatShortcutForDisplay(settings.shortcut)}</span>
               </button>
             </div>
             {shortcutError && (
@@ -465,7 +466,7 @@ export function SettingsModal({
             <div className="rounded-[8px] border border-[var(--color-hairline)] bg-[var(--color-surface-subtle)] p-2.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] text-[var(--color-ink-secondary)] truncate">
-                  {settings.customDataDir || "默认应用数据目录（%APPDATA%）"}
+                  {settings.customDataDir || DEFAULT_DATA_DIR_LABEL}
                 </span>
                 <div className="flex items-center gap-1 shrink-0">
                   <button

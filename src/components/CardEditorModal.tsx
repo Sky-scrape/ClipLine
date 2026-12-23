@@ -34,6 +34,7 @@ import {
   type ExpiryPreset,
 } from "../lib/expiry";
 import { extractBaseName, extractDomain, extractExt, isValidHttpUrl } from "../lib/pathAndUrl";
+import { FOLDER_PATH_EXAMPLE, PASTE_SHORTCUT_LABEL } from "../lib/platform";
 import { ModalScrim } from "./ModalScrim";
 
 const TEMPLATE_VARS: { token: string; label: string; Icon: LucideIcon }[] = [
@@ -548,7 +549,7 @@ export function CardEditorModal({
                     ) : (
                       <div className="flex flex-col items-center gap-1.5 text-ink-muted">
                         <Upload className="w-4 h-4 stroke-[1.6]" />
-                        <span className="text-[11.5px]">点击选择图片，或直接 Ctrl+V 粘贴</span>
+                        <span className="text-[11.5px]">点击选择图片，或直接 {PASTE_SHORTCUT_LABEL} 粘贴</span>
                       </div>
                     )}
                   </div>
@@ -654,7 +655,7 @@ export function CardEditorModal({
                         setTitle(extractBaseName(val.trim()));
                       }
                     }}
-                    placeholder="或直接粘贴文件夹路径，例如 D:\Projects\工作资料"
+                    placeholder={`或直接粘贴文件夹路径，例如 ${FOLDER_PATH_EXAMPLE}`}
                     className="shrink-0 h-[28px] w-full rounded-[7px] border border-hairline bg-surface-subtle/60 px-2.5 text-[11.5px] text-ink placeholder:text-ink-muted outline-none focus:border-accent transition-colors"
                   />
                 </div>

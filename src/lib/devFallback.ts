@@ -191,6 +191,7 @@ export const devFallback = {
 
   listenToggleRack(handler: () => void): UnlistenFn {
     const onKey = (e: KeyboardEvent) => {
+      // Alt+Space on Windows / Option+Space on macOS (avoids Spotlight Cmd+Space)
       if (e.altKey && e.code === "Space") {
         e.preventDefault();
         handler();

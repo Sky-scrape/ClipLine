@@ -3,6 +3,7 @@ import { ChevronUp, ClipboardPaste, Pin, Plus, Search, Settings, X } from "lucid
 import type { ClipboardHistoryItem, Rack } from "../types";
 import type { ActiveOverlay } from "../hooks/useRackWindow";
 import { ClipboardHistoryPopover } from "./ClipboardHistoryPopover";
+import { PASTE_SHORTCUT_LABEL } from "../lib/platform";
 
 interface RackToolbarProps {
   racks: Rack[];
@@ -266,7 +267,7 @@ export function RackToolbar({
           <button
             type="button"
             onClick={onHangFromClipboard}
-            title="挂入剪贴板 (Ctrl+V · 支持文本/图片/文档/文件夹)"
+            title={`挂入剪贴板 (${PASTE_SHORTCUT_LABEL} · 支持文本/图片/文档/文件夹)`}
             className="inline-flex items-center gap-1 px-2 py-1 rounded-[7px] text-[11.5px] text-ink-secondary hover:text-ink hover:bg-hover-tint transition-colors"
           >
             <ClipboardPaste className="w-3.5 h-3.5 stroke-[1.8]" />

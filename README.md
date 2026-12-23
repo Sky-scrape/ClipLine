@@ -54,11 +54,12 @@
 
 | 版本 | 适用场景 | 说明 |
 | :--- | :--- | :--- |
-| **安装包（MSI / NSIS）** | 常规安装、开机自启 | 前往 [Releases](https://github.com/Sky-scrape/ClipLine/releases) 下载最新安装包 |
-| **便携版（`ClipLine-portable.exe`）** | 免安装、随身携带 | 下载即用，不写注册表，适合放在 U 盘或同步盘 |
+| **Windows 安装包（MSI / NSIS）** | 常规安装、开机自启 | 前往 [Releases](https://github.com/Sky-scrape/ClipLine/releases) 下载最新安装包 |
+| **Windows 便携版（`ClipLine-windows-x64-portable.exe`）** | 免安装、随身携带 | 下载即用，不写注册表，适合放在 U 盘或同步盘 |
+| **macOS 安装包（`.dmg`）** | macOS 12.0+ | Apple Silicon 下载 `aarch64.dmg`，Intel 下载 `x64.dmg`；首次打开若提示未验证开发者，可执行 `xattr -cr /Applications/ClipLine.app` |
 | **源码构建** | 开发者、二次修改 | 见 [从源码构建](#从源码构建) |
 
-> **平台说明**：完整原生交互体验（全屏自动隐藏、焦点无缝归还、一键直贴、系统剪贴板监听、前景应用自动切换挂架）面向 **Windows 10 / 11**；macOS / Linux 目前仅提供基础降级支持。
+> **平台说明**：完整原生交互体验面向 **Windows 10 / 11**；**macOS（Apple Silicon / Intel）** 已接入原生剪贴板、Finder 定位、焦点归还、`visibleFrame` 菜单栏/刘海屏避让与 `CGEvent` `⌘V` 自动粘贴（需授予「辅助功能」权限）；Linux 目前提供基础降级支持。
 
 <details>
 <summary><b>Windows SmartScreen 提示</b></summary>
@@ -178,7 +179,7 @@ npm run tauri:build:portable
 
 数据默认保存在系统应用数据目录（`app_data_dir`）下，也可在「设置」中指向 OneDrive / 坚果云 / Dropbox 等同步目录并一键迁移：
 
-> 开发模式（`npm run tauri:dev`）使用独立的 `com.clipline.app.dev` / `<应用数据目录>-dev`，与正式版 / 便携版数据互不干扰。
+> 开发模式（`npm run tauri:dev`）使用独立的 `com.clipline.desktop.dev` / `<应用数据目录>-dev`，与正式版 / 便携版数据互不干扰。
 
 | 文件 / 目录 | 说明 |
 | :--- | :--- |

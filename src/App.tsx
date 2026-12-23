@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { Check } from "lucide-react";
 import type {
   AppSettings,
   CardItem,
@@ -46,6 +47,7 @@ import {
   sampleRopeAtX,
 } from "./lib/layout";
 import { hasTemplateVariables } from "./lib/template";
+import { formatShortcutForDisplay, PASTE_SHORTCUT_LABEL } from "./lib/platform";
 import { useAsyncListener } from "./hooks/useAsyncListener";
 import { liftFactor, useCardDrag } from "./hooks/useCardDrag";
 import { insertCardIntoRack, normalizeRackCards, useRackStore } from "./hooks/useRackStore";
@@ -860,7 +862,7 @@ export default function App() {
             void openRack();
           }}
           onDragOver={(e) => e.preventDefault()}
-          title={`ClipLine · 悬停、点击或按 ${settings.shortcut} 呼出`}
+          title={`ClipLine · 悬停、点击或按 ${formatShortcutForDisplay(settings.shortcut)} 呼出`}
           className="group absolute top-0 left-1/2 -translate-x-1/2 z-40 cursor-pointer px-4 pb-2"
         >
           <div className="h-[11px] w-[112px] rounded-b-[9px] border-x border-b border-hairline bg-handle-bg shadow-[0_2px_6px_rgba(28,27,24,0.1)] backdrop-blur-md flex items-center justify-center transition-all duration-200 ease-out group-hover:h-[15px] group-hover:w-[132px] group-hover:bg-paper">
@@ -1117,7 +1119,7 @@ export default function App() {
                       </>
                     ) : (
                       <>
-                        <span className="text-ink-muted">拖入图文/文档，或按 Ctrl+V</span>
+                        <span className="text-ink-muted">拖入图文/文档，或按 {PASTE_SHORTCUT_LABEL}</span>
                         <button
                           type="button"
                           onClick={() => setOverlay({ type: "editor", card: null, rackId: null })}
@@ -1148,13 +1150,20 @@ export default function App() {
             <AnimatePresence>
               {toast && (
                 <motion.div
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: 4 }}
-                  transition={{ duration: 0.14 }}
-                  className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-40 rounded-[8px] bg-ink text-ink-inverse px-3 py-1 text-[11.5px] tracking-[0.01em] shadow-[0_6px_18px_rgba(28,27,24,0.22)]"
+                  initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                  transition={{ duration: 0.14, ease: "easeOut" }}
+                  className="pointer-events-none fixed bottom-4 left-1/2 -translate-x-1/2 z-[75] inline-flex items-center gap-1.5 rounded-full border border-hairline bg-ink text-ink-inverse px-3.5 py-1.5 text-[12px] font-medium tracking-[0.01em] shadow-[0_10px_26px_-6px_rgba(24,22,18,0.38)]"
                 >
-                  {toast}
+                  {(toast.startsWith("已复制") ||
+                    toast.startsWith("已打开") ||
+                    toast.startsWith("已挂入")) && (
+                    <span className="w-4 h-4 rounded-full bg-accent text-ink-inverse flex items-center justify-center shrink-0">
+                      <Check className="w-2.5 h-2.5 stroke-[2.8]" />
+                    </span>
+                  )}
+                  <span>{toast}</span>
                 </motion.div>
               )}
             </AnimatePresence>

@@ -81,8 +81,14 @@ pub fn position_window_top_with_align(
     })
 }
 
+#[cfg(windows)]
 fn own_hwnd(window: &WebviewWindow) -> Option<isize> {
     window.hwnd().ok().map(|h| h.0 as isize)
+}
+
+#[cfg(not(windows))]
+fn own_hwnd(_window: &WebviewWindow) -> Option<isize> {
+    None
 }
 
 pub fn capture_prev_foreground(app: &AppHandle, window: &WebviewWindow) {

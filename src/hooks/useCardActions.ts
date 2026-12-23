@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { FILE_MANAGER_NAME } from "../lib/platform";
 import type {
   AppSettings,
   CardItem,
@@ -300,13 +301,20 @@ export function useCardActions({
 
         playClipSound("copy", card.clipStyle, settings.soundEnabled);
 
+        const copyToast = `已复制「${card.title || (card.kind === "image" ? "图片" : "便签")}」`;
+
         if (settings.autoPaste && canAutoClose(shiftKey)) {
-          void closeRack();
-          void autoPasteAfterCopy();
+          setCopiedCardId(card.id);
+          showToast(copyToast);
+          window.setTimeout(() => {
+            setCopiedCardId((curr) => (curr === card.id ? null : curr));
+            void closeRack();
+            void autoPasteAfterCopy();
+          }, 260);
           return;
         }
 
-        finishWithFeedback(`已复制「${card.title || (card.kind === "image" ? "图片" : "便签")}」`);
+        finishWithFeedback(copyToast);
       } catch (err) {
         showToast(err instanceof Error ? err.message : "操作失败");
       }
@@ -377,7 +385,7 @@ export function useCardActions({
       }
       try {
         await revealInExplorer(card.filePath);
-        showToast("已在资源管理器中定位");
+        showToast(`已在${FILE_MANAGER_NAME}中定位`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : "定位失败");
       }

@@ -9,9 +9,61 @@ permissions:
   contents: write
 
 jobs:
+  prepare-release:
+    name: Prepare Draft Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create or update draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          cat <<'EOF' > /tmp/release-body.md
+          ClipLine Windows 与 macOS 安装包已自动构建完成。
+
+          ### Windows（x64）
+          - 安装包（`.msi` / `-setup.exe`）：适合常规安装与开机自启
+          - 便携版（`ClipLine-windows-x64-portable.exe`）：下载即用，无需安装
+
+          ### macOS（12.0+）
+          - Apple Silicon（M 系列芯片）：`ClipLine_<version>_aarch64.dmg`
+          - Intel 芯片：`ClipLine_<version>_x64.dmg`
+
+          > **macOS 首次打开提示**：由于开源版本暂未进行 Apple 商业签名公证，首次打开若提示「已损坏」或「无法验证开发者」，请右键点击应用选择「打开」，或在终端执行：
+          > ```bash
+          > xattr -cr /Applications/ClipLine.app
+          > ```
+          > 若需自动粘贴（`⌘V`），请在「系统设置 → 隐私与安全性 → 辅助功能」中授权 ClipLine。
+
+          详细更新内容请查看 `CHANGELOG.md`。
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "ClipLine $TAG" --notes-file /tmp/release-body.md --draft
+          else
+            gh release create "$TAG" --title "ClipLine $TAG" --notes-file /tmp/release-body.md --draft
+          fi
+
   publish-tauri:
-    name: Build Windows Installer & Portable
-    runs-on: windows-latest
+    name: Build (${{ matrix.label }})
+    needs: prepare-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: ""
+          - label: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            args: "--target aarch64-apple-darwin"
+          - label: macos-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            args: "--target x86_64-apple-darwin"
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,13 +71,19 @@ jobs:
           node-version: 20
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
       - run: npm ci
-      - run: npx tsc --noEmit
-      - run: npm test
-      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Run frontend checks (Windows runner)
+        if: matrix.os == 'windows-latest'
+        run: |
+          npx tsc --noEmit
+          npm test
+      - name: Run Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
       - id: tauri-release
         uses: tauri-apps/tauri-action@v0
         env:
@@ -33,22 +91,17 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "ClipLine v__VERSION__"
-          releaseBody: |
-            ClipLine Windows 安装包与便携版已自动构建完成。
-
-            - 安装包（MSI / NSIS）：适合常规安装与开机自启
-            - 便携版（`ClipLine-portable.exe`）：下载即用，无需安装
-
-            详细更新内容请查看 `CHANGELOG.md`。
           releaseDraft: true
           prerelease: false
-      - name: Upload Portable Executable
+          args: ${{ matrix.args }}
+      - name: Upload Windows Portable Executable
+        if: matrix.os == 'windows-latest'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $exe = "src-tauri/target/release/clipline.exe"
           if (Test-Path $exe) {
-            Copy-Item $exe "ClipLine-portable.exe"
-            gh release upload "${{ github.ref_name }}" "ClipLine-portable.exe" --clobber
+            Copy-Item $exe "ClipLine-windows-x64-portable.exe"
+            gh release upload "${{ github.ref_name }}" "ClipLine-windows-x64-portable.exe" --clobber
           }

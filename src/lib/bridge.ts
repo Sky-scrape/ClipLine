@@ -18,6 +18,7 @@ import type {
 } from "../types";
 import { DEFAULT_SETTINGS, devFallback } from "./devFallback";
 import { extractDomain } from "./pathAndUrl";
+import { FILE_MANAGER_NAME } from "./platform";
 
 export { DEFAULT_SETTINGS };
 
@@ -91,7 +92,7 @@ export async function revealInExplorer(path: string): Promise<void> {
     await invoke("reveal_in_explorer", { path });
     return;
   }
-  throw new Error("浏览器预览暂不支持在资源管理器中显示");
+  throw new Error(`浏览器预览暂不支持在${FILE_MANAGER_NAME}中显示`);
 }
 
 export async function openImage(imageFile: string): Promise<void> {

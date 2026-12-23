@@ -54,11 +54,12 @@ Clipboard history keeps piling up. The things you actually reuse every day get b
 
 | Build | Best for | Notes |
 | :--- | :--- | :--- |
-| **Installer (MSI / NSIS)** | Standard installation, autostart | Get the latest installer from [Releases](https://github.com/Sky-scrape/ClipLine/releases) |
-| **Portable (`ClipLine-portable.exe`)** | No-install, carry it anywhere | Runs directly, no registry changes |
+| **Windows Installer (MSI / NSIS)** | Standard installation, autostart | Get the latest installer from [Releases](https://github.com/Sky-scrape/ClipLine/releases) |
+| **Windows Portable (`ClipLine-windows-x64-portable.exe`)** | No-install, carry it anywhere | Runs directly, no registry changes |
+| **macOS Installer (`.dmg`)** | macOS 12.0+ | Download `aarch64.dmg` for Apple Silicon or `x64.dmg` for Intel; if Gatekeeper blocks first launch, run `xattr -cr /Applications/ClipLine.app` |
 | **Build from source** | Developers, customization | See [Build from source](#build-from-source) |
 
-> **Platform support**: Full native integration (fullscreen auto-hide, seamless focus restoration, auto-paste, clipboard listener, foreground-app rack switching) targets **Windows 10 / 11**. macOS and Linux currently run with basic fallback behavior.
+> **Platform support**: Full native integration targets **Windows 10 / 11**. **macOS (Apple Silicon / Intel)** includes native pasteboard, Finder reveal, focus restoration, `visibleFrame` menu-bar/notch avoidance, and `CGEvent` `⌘V` auto-paste (requires Accessibility permission). Linux currently runs with basic fallback behavior.
 
 <details>
 <summary><b>Windows SmartScreen note</b></summary>
@@ -175,7 +176,7 @@ npm run tauri:build:portable
 
 Data is stored under the system app data directory (`app_data_dir`) by default. You can point it to OneDrive / Dropbox / any sync folder in Settings and migrate with one click:
 
-> The dev build (`npm run tauri:dev`) uses an isolated `com.clipline.app.dev` / `<app_data_dir>-dev`, so it never touches your production data.
+> The dev build (`npm run tauri:dev`) uses an isolated `com.clipline.desktop.dev` / `<app_data_dir>-dev`, so it never touches your production data.
 
 | File / folder | Purpose |
 | :--- | :--- |

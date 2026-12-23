@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import type { CardItem, Rack } from "../types";
 import { computeExpiryTimestamp, EXPIRY_OPTIONS } from "../lib/expiry";
+import { PASTE_SHORTCUT_LABEL, REVEAL_IN_FILE_MANAGER_LABEL } from "../lib/platform";
 
 export type ContextMenuState =
   | { kind: "card"; x: number; y: number; card: CardItem }
@@ -262,7 +263,7 @@ export function ContextMenu({
               >
                 <span className="inline-flex items-center gap-2">
                   <FolderOpen className="w-3.5 h-3.5 text-ink-muted stroke-[1.8]" />
-                  <span>在资源管理器中显示</span>
+                  <span>{REVEAL_IN_FILE_MANAGER_LABEL}</span>
                 </span>
               </button>
               <button
@@ -615,7 +616,7 @@ export function ContextMenu({
               <ClipboardPaste className="w-3.5 h-3.5 text-ink-muted stroke-[1.8]" />
               <span>挂入剪贴板</span>
             </span>
-            <span className="text-[10.5px] text-ink-muted">Ctrl+V</span>
+            <span className="text-[10.5px] text-ink-muted">{PASTE_SHORTCUT_LABEL}</span>
           </button>
 
           <button
