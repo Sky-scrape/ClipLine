@@ -59,7 +59,7 @@ Clipboard history keeps piling up. The things you actually reuse every day get b
 | **macOS Installer (`.dmg`)** | macOS 12.0+ | Download `aarch64.dmg` for Apple Silicon or `x64.dmg` for Intel; if Gatekeeper blocks first launch, run `xattr -cr /Applications/ClipLine.app` |
 | **Build from source** | Developers, customization | See [Build from source](#build-from-source) |
 
-> **Platform support**: Full native integration targets **Windows 10 / 11**. **macOS (Apple Silicon / Intel)** includes native pasteboard, Finder reveal, focus restoration, `visibleFrame` menu-bar/notch avoidance, and `CGEvent` `⌘V` auto-paste (requires Accessibility permission). Linux currently runs with basic fallback behavior.
+> **Platform support**: Full native integration targets **Windows 10 / 11**. **macOS (Apple Silicon / Intel, experimental Beta)** includes native pasteboard, Finder reveal, focus restoration, `visibleFrame` menu-bar/notch avoidance, and `CGEvent` `⌘V` auto-paste (requires Accessibility permission). macOS feedback is welcome via [Issues](https://github.com/Sky-scrape/ClipLine/issues) (notch/menu-bar offset, `⌘V` auto-paste, Finder drag-and-drop, menu-bar tray placement, and `Option+Space` shortcut). Linux currently runs with basic fallback behavior.
 
 <details>
 <summary><b>Windows SmartScreen note</b></summary>

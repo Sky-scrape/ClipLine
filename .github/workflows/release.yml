@@ -26,7 +26,7 @@ jobs:
           - 安装包（`.msi` / `-setup.exe`）：适合常规安装与开机自启
           - 便携版（`ClipLine-windows-x64-portable.exe`）：下载即用，无需安装
 
-          ### macOS（12.0+）
+          ### macOS（12.0+ · 实验性支持 / Beta）
           - Apple Silicon（M 系列芯片）：`ClipLine_<version>_aarch64.dmg`
           - Intel 芯片：`ClipLine_<version>_x64.dmg`
 
@@ -35,6 +35,8 @@ jobs:
           > xattr -cr /Applications/ClipLine.app
           > ```
           > 若需自动粘贴（`⌘V`），请在「系统设置 → 隐私与安全性 → 辅助功能」中授权 ClipLine。
+          >
+          > **诚征实测反馈**：作者目前无 Mac 真机，macOS 版本已完成编译与打包验证，欢迎真实 Mac 用户通过 [Issues](https://github.com/Sky-scrape/ClipLine/issues) 反馈以下体验：刘海屏/菜单栏避让是否准确、`⌘V` 自动粘贴与辅助功能授权、Finder 拖入与复制文件、托盘右键菜单位置与收起、`Option+Space` 全局快捷键。
 
           详细更新内容请查看 `CHANGELOG.md`。
           EOF

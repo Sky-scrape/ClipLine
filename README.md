@@ -59,7 +59,7 @@
 | **macOS 安装包（`.dmg`）** | macOS 12.0+ | Apple Silicon 下载 `aarch64.dmg`，Intel 下载 `x64.dmg`；首次打开若提示未验证开发者，可执行 `xattr -cr /Applications/ClipLine.app` |
 | **源码构建** | 开发者、二次修改 | 见 [从源码构建](#从源码构建) |
 
-> **平台说明**：完整原生交互体验面向 **Windows 10 / 11**；**macOS（Apple Silicon / Intel）** 已接入原生剪贴板、Finder 定位、焦点归还、`visibleFrame` 菜单栏/刘海屏避让与 `CGEvent` `⌘V` 自动粘贴（需授予「辅助功能」权限）；Linux 目前提供基础降级支持。
+> **平台说明**：完整原生交互体验面向 **Windows 10 / 11**；**macOS（Apple Silicon / Intel，实验性支持 Beta）** 已接入原生剪贴板、Finder 定位、焦点归还、`visibleFrame` 菜单栏/刘海屏避让与 `CGEvent` `⌘V` 自动粘贴（需授予「辅助功能」权限）。欢迎 Mac 用户在 [Issues](https://github.com/Sky-scrape/ClipLine/issues) 反馈实测体验（刘海屏偏移、`⌘V` 自动粘贴、Finder 拖入、托盘菜单位置与 `Option+Space` 快捷键）；Linux 目前提供基础降级支持。
 
 <details>
 <summary><b>Windows SmartScreen 提示</b></summary>
