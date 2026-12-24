@@ -247,9 +247,15 @@ export function useRackWindow({
     };
   }, [closeRack]);
 
-  // Auto-collapse once the pointer leaves the rack and no overlay or drag is active.
+  // Auto-collapse once the pointer leaves the rack and no modal, menu, or drag is active.
   useEffect(() => {
-    if (!expanded || !pointerLeft || pinnedPanel || overlay.type !== "none" || isDraggingCard) {
+    if (
+      !expanded ||
+      !pointerLeft ||
+      pinnedPanel ||
+      (overlay.type !== "none" && overlay.type !== "history") ||
+      isDraggingCard
+    ) {
       return;
     }
     const delay = settings.collapseDelayMs ?? 160;

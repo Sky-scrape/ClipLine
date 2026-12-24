@@ -7,8 +7,11 @@ use tauri::{AppHandle, Manager};
 fn normalize_settings(mut settings: AppSettings) -> AppSettings {
     settings.hover_delay_ms = settings.hover_delay_ms.clamp(150, 600);
     settings.collapse_delay_ms = settings.collapse_delay_ms.min(800);
-    if !matches!(settings.handle_position.as_str(), "left" | "center" | "right") {
-        settings.handle_position = "center".to_string();
+    if !matches!(
+        settings.handle_position.as_str(),
+        "hidden" | "side-left" | "side-right" | "left" | "center" | "right"
+    ) {
+        settings.handle_position = crate::models::default_handle_position();
     }
     if !matches!(settings.theme.as_str(), "light" | "dark" | "system") {
         settings.theme = "light".to_string();

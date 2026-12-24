@@ -7,7 +7,10 @@ mod storage;
 mod window;
 
 use models::AppState;
+#[cfg(not(target_os = "macos"))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+#[cfg(target_os = "macos")]
+use tauri::{Emitter, Listener};
 use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
 
@@ -23,7 +26,7 @@ const APP_DISPLAY_NAME: &str = "ClipLine";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(AppState::new(DEFAULT_SHORTCUT_LABEL))
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             window::trigger_toggle_rack(app);
@@ -33,7 +36,12 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             None,
         ))
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build());
+
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_plugin_menubar_dnd::init());
+
+    builder
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -46,13 +54,7 @@ pub fn run() {
             let _ = storage::cleanup_orphaned_files(&app_handle);
 
             if let Some(win) = app.get_webview_window("main") {
-                let _ = window::position_window_top_with_align(
-                    &win,
-                    210.0,
-                    26.0,
-                    false,
-                    &settings.handle_position,
-                );
+                let _ = window::apply_collapsed_window_state(&win, &settings.handle_position);
                 let _ = window::set_window_focusable(&app_handle, &win, false);
                 platform::install_syskey_filter(app_handle.clone(), &win);
             }
@@ -82,33 +84,78 @@ pub fn run() {
                 }
             }
 
-            // System tray: left click toggles the rack, right click opens the styled menu window.
-            let mut tray_builder = TrayIconBuilder::new()
-                .tooltip(format!("{APP_DISPLAY_NAME} · {shortcut_label} 呼出"))
-                .on_tray_icon_event(|tray, event| match event {
-                    TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } => {
-                        window::trigger_toggle_rack(tray.app_handle());
-                    }
-                    TrayIconEvent::Click {
-                        button: MouseButton::Right,
-                        button_state: MouseButtonState::Up,
-                        rect,
-                        ..
-                    } => {
-                        let _ = window::show_tray_menu(tray.app_handle(), &rect);
-                    }
-                    _ => {}
-                });
+            // Windows / Linux: keep the existing system tray and custom styled menu window.
+            #[cfg(not(target_os = "macos"))]
+            {
+                let mut tray_builder = TrayIconBuilder::new()
+                    .tooltip(format!("{APP_DISPLAY_NAME} · {shortcut_label} 呼出"))
+                    .on_tray_icon_event(|tray, event| match event {
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } => {
+                            window::trigger_toggle_rack(tray.app_handle());
+                        }
+                        TrayIconEvent::Click {
+                            button: MouseButton::Right,
+                            button_state: MouseButtonState::Up,
+                            rect,
+                            ..
+                        } => {
+                            let _ = window::show_tray_menu(tray.app_handle(), &rect);
+                        }
+                        _ => {}
+                    });
 
-            if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
+                if let Some(icon) = app.default_window_icon() {
+                    tray_builder = tray_builder.icon(icon.clone());
+                }
+
+                let _ = tray_builder.build(app);
             }
 
-            let _ = tray_builder.build(app);
+            // macOS: use tauri-plugin-menubar-dnd for a single native NSStatusItem supporting drag & drop.
+            #[cfg(target_os = "macos")]
+            {
+                use tauri_plugin_menubar_dnd as menubar_dnd;
+
+                let icon_bytes = include_bytes!("../icons/32x32.png").to_vec();
+                let _ = menubar_dnd::set_icon(icon_bytes, false);
+                let _ = menubar_dnd::set_icon_size(18.0, 18.0);
+                let _ = menubar_dnd::set_tooltip(format!(
+                    "{APP_DISPLAY_NAME} · {shortcut_label} 呼出（支持直接拖入文件）"
+                ));
+                let _ = menubar_dnd::set_show_menu_on_left_click(false);
+                let _ = menubar_dnd::set_menu(vec![
+                    menubar_dnd::MenuItemDef::leaf("toggle", "展开 / 收起挂架"),
+                    menubar_dnd::MenuItemDef::leaf("settings", "设置…"),
+                    menubar_dnd::MenuItemDef::leaf("quit", "退出 ClipLine"),
+                ]);
+
+                let click_app = app_handle.clone();
+                app.listen("menubar-dnd://click", move |event| {
+                    if let Ok(btn) = serde_json::from_str::<String>(event.payload()) {
+                        if btn == "left" {
+                            window::trigger_toggle_rack(&click_app);
+                        }
+                    }
+                });
+
+                let menu_app = app_handle.clone();
+                app.listen("menubar-dnd://menu-item", move |event| {
+                    if let Ok(id) = serde_json::from_str::<String>(event.payload()) {
+                        match id.as_str() {
+                            "toggle" => window::trigger_toggle_rack(&menu_app),
+                            "settings" => {
+                                let _ = menu_app.emit("open-settings", ());
+                            }
+                            "quit" => menu_app.exit(0),
+                            _ => {}
+                        }
+                    }
+                });
+            }
 
             Ok(())
         })

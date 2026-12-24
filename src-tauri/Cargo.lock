@@ -525,6 +525,7 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-dialog",
  "tauri-plugin-global-shortcut",
+ "tauri-plugin-menubar-dnd",
  "tauri-plugin-single-instance",
  "ureq",
  "windows-sys 0.59.0",
@@ -809,6 +810,12 @@ dependencies = [
  "redox_users",
  "windows-sys 0.101.0",
 ]
+
+[[package]]
+name = "dispatch"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd0c93bb4b0c6d9b77f4435b0ae98c24d17f1c45b2ff844c6151a07256ca923b"
 
 [[package]]
 name = "dispatch2"
@@ -3647,6 +3654,24 @@ dependencies = [
  "tauri",
  "tauri-plugin",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tauri-plugin-menubar-dnd"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1300e0377f8cb5b9a86e8fa6fb42ccb98d97ac0ea8ead0660cbcddc0aedc9fc"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "dispatch",
+ "log",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "serde",
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]

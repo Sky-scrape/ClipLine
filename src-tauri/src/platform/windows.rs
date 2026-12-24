@@ -396,6 +396,7 @@ pub fn get_monitor_rect_at_cursor(window: &WebviewWindow) -> Option<MonitorGeome
                     let x = mi.rcMonitor.left;
                     let y = mi.rcMonitor.top;
                     let width = mi.rcMonitor.right - mi.rcMonitor.left;
+                    let height = mi.rcMonitor.bottom - mi.rcMonitor.top;
                     let mut dpi_x: u32 = 96;
                     let mut dpi_y: u32 = 96;
                     let scale_factor = if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == 0 && dpi_x > 0 {
@@ -408,6 +409,7 @@ pub fn get_monitor_rect_at_cursor(window: &WebviewWindow) -> Option<MonitorGeome
                         x,
                         y,
                         width,
+                        height,
                         scale_factor,
                     });
                 }
@@ -426,6 +428,7 @@ pub fn get_monitor_rect_at_cursor(window: &WebviewWindow) -> Option<MonitorGeome
         x: pos.x,
         y: pos.y,
         width: size.width as i32,
+        height: size.height as i32,
         scale_factor: monitor.scale_factor(),
     })
 }

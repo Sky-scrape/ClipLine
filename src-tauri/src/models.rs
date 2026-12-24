@@ -141,8 +141,12 @@ fn default_collapse_delay_ms() -> u32 {
     160
 }
 
-fn default_handle_position() -> String {
-    "center".to_string()
+pub fn default_handle_position() -> String {
+    if cfg!(target_os = "macos") {
+        "hidden".to_string()
+    } else {
+        "center".to_string()
+    }
 }
 
 fn default_theme() -> String {
@@ -203,6 +207,7 @@ pub struct MonitorGeometry {
     pub x: i32,
     pub y: i32,
     pub width: i32,
+    pub height: i32,
     pub scale_factor: f64,
 }
 

@@ -214,6 +214,37 @@ export async function listenDragDrop(
   });
 }
 
+function normalizeDroppedPath(raw: string): string {
+  if (!raw.startsWith("file://")) return raw;
+  try {
+    return decodeURIComponent(new URL(raw).pathname);
+  } catch {
+    return decodeURIComponent(raw.replace(/^file:\/\//, ""));
+  }
+}
+
+export async function listenMenubarDndDropFiles(
+  handler: (paths: string[]) => void
+): Promise<UnlistenFn> {
+  if (!isTauriEnv()) return () => {};
+  return listen<string[]>("menubar-dnd://drop-files", (event) => {
+    const paths = (event.payload ?? [])
+      .map(normalizeDroppedPath)
+      .filter(Boolean);
+    if (paths.length > 0) handler(paths);
+  });
+}
+
+export async function listenMenubarDndDropText(
+  handler: (text: string) => void
+): Promise<UnlistenFn> {
+  if (!isTauriEnv()) return () => {};
+  return listen<string>("menubar-dnd://drop-text", (event) => {
+    const text = (event.payload ?? "").trim();
+    if (text) handler(text);
+  });
+}
+
 export async function deleteImage(imageFile: string): Promise<void> {
   if (isTauriEnv()) {
     await invoke("delete_image", { imageFile });

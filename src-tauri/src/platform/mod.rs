@@ -65,6 +65,7 @@ mod fallback {
             x: pos.x,
             y: pos.y,
             width: size.width as i32,
+            height: size.height as i32,
             scale_factor: monitor.scale_factor(),
         })
     }

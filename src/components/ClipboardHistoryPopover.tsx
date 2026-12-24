@@ -29,6 +29,7 @@ export function ClipboardHistoryPopover({
 }: ClipboardHistoryPopoverProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const leaveCloseTimerRef = useRef<number | null>(null);
   const [hoveredImageUrl, setHoveredImageUrl] = useState<string | null>(null);
   const [previewBox, setPreviewBox] = useState<{
     top: number;
@@ -59,22 +60,47 @@ export function ClipboardHistoryPopover({
     );
   };
 
+  const clearLeaveCloseTimer = () => {
+    if (leaveCloseTimerRef.current) {
+      window.clearTimeout(leaveCloseTimerRef.current);
+      leaveCloseTimerRef.current = null;
+    }
+  };
+
   useEffect(() => {
     if (!open) {
+      clearLeaveCloseTimer();
       setHoveredImageUrl(null);
       return;
     }
     const onPointerDown = (e: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        clearLeaveCloseTimer();
         onClose();
       }
     };
     window.addEventListener("pointerdown", onPointerDown, true);
-    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      clearLeaveCloseTimer();
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
   }, [open, onClose]);
 
   return (
-    <div className="relative" ref={containerRef}>
+    <div
+      className="relative"
+      ref={containerRef}
+      onMouseEnter={clearLeaveCloseTimer}
+      onMouseLeave={() => {
+        if (!open) return;
+        clearLeaveCloseTimer();
+        leaveCloseTimerRef.current = window.setTimeout(() => {
+          leaveCloseTimerRef.current = null;
+          setHoveredImageUrl(null);
+          onClose();
+        }, 180);
+      }}
+    >
       <button
         type="button"
         onClick={onToggle}
@@ -94,7 +120,7 @@ export function ClipboardHistoryPopover({
       <AnimatePresence>
         {open && (
           <motion.div
-            ref={popoverRef}
+            key="history-popover"
             initial={{ opacity: 0, y: -4, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -3, scale: 0.97 }}
@@ -105,8 +131,12 @@ export function ClipboardHistoryPopover({
               e.stopPropagation();
             }}
             onMouseLeave={() => setHoveredImageUrl(null)}
-            className="absolute right-0 top-full mt-2 w-[288px] max-h-[260px] flex flex-col rounded-[11px] border border-hairline bg-paper text-ink shadow-[0_16px_36px_-10px_rgba(24,22,18,0.28)] z-[65] overflow-visible"
+            className="absolute right-0 top-full pt-2 z-[65]"
           >
+            <div
+              ref={popoverRef}
+              className="w-[288px] max-h-[260px] flex flex-col rounded-[11px] border border-hairline bg-paper text-ink shadow-[0_16px_36px_-10px_rgba(24,22,18,0.28)] overflow-visible"
+            >
             <div className="px-3 py-2 border-b border-hairline flex items-center justify-between text-[11px]">
               <span className="font-semibold">待晾晒区 · 最近剪贴板</span>
               {items.length > 0 && (
@@ -210,6 +240,7 @@ export function ClipboardHistoryPopover({
               </AnimatePresence>,
               document.body
             )}
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

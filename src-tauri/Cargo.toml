@@ -64,6 +64,7 @@ objc2-app-kit = { version = "0.3", features = [
   "NSWorkspace",
 ] }
 core-graphics = "0.25"
+tauri-plugin-menubar-dnd = "0.3.1"
 
 [profile.release]
 opt-level = 3

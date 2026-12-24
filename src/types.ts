@@ -47,7 +47,7 @@ export interface ShortcutStatus {
   error?: string | null;
 }
 
-export type HandlePosition = "left" | "center" | "right";
+export type HandlePosition = "hidden" | "side-left" | "side-right" | "left" | "center" | "right";
 export type ThemeMode = "light" | "dark" | "system";
 
 export interface AppSettings {

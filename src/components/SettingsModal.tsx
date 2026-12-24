@@ -33,7 +33,7 @@ import {
   setShortcutRecording,
 } from "../lib/bridge";
 import { useAsyncListener } from "../hooks/useAsyncListener";
-import { DEFAULT_DATA_DIR_LABEL, formatShortcutForDisplay } from "../lib/platform";
+import { DEFAULT_DATA_DIR_LABEL, IS_MAC, formatShortcutForDisplay } from "../lib/platform";
 import { ModalScrim } from "./ModalScrim";
 
 interface SettingsModalProps {
@@ -322,17 +322,68 @@ export function SettingsModal({
             )}
 
             <div className={rowClass}>
-              <span>悬停顶部浮标自动展开</span>
+              <span>{IS_MAC ? "浮标把手位置" : "浮标停靠位置"}</span>
+              <div className="inline-flex rounded-[7px] p-0.5 bg-[var(--color-surface-subtle)] border border-[var(--color-hairline)]">
+                {(
+                  IS_MAC
+                    ? ([
+                        ["hidden", "隐藏（推荐）"],
+                        ["side-left", "左侧边"],
+                        ["side-right", "右侧边"],
+                      ] as [HandlePosition, string][])
+                    : ([
+                        ["left", "靠左"],
+                        ["center", "居中"],
+                        ["right", "靠右"],
+                        ["side-left", "左侧"],
+                        ["side-right", "右侧"],
+                        ["hidden", "隐藏"],
+                      ] as [HandlePosition, string][])
+                ).map(([pos, label]) => (
+                  <button
+                    key={pos}
+                    type="button"
+                    onClick={() => void update({ handlePosition: pos })}
+                    className={`px-2 py-0.5 rounded-[5px] text-[11px] transition-colors ${
+                      settings.handlePosition === pos
+                        ? "bg-[var(--color-paper)] font-medium shadow-xs"
+                        : "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {settings.handlePosition === "hidden" && (
+              <p className="text-[11px] text-[var(--color-ink-muted)] -mt-0.5 mb-1">
+                已隐藏桌面浮标：点击{IS_MAC ? "顶部菜单栏" : "系统托盘"}图标，或按{" "}
+                {formatShortcutForDisplay(settings.shortcut)} 展开挂架。
+              </p>
+            )}
+
+            <div className={rowClass}>
+              <span className={settings.handlePosition === "hidden" ? "opacity-50" : ""}>
+                悬停浮标自动展开
+              </span>
               <input
                 type="checkbox"
+                disabled={settings.handlePosition === "hidden"}
                 checked={settings.hoverToOpen}
                 onChange={(e) => void update({ hoverToOpen: e.target.checked })}
-                className="accent-[var(--color-accent)]"
+                className="accent-[var(--color-accent)] disabled:opacity-40"
               />
             </div>
 
             <div className={rowClass}>
-              <span className={!settings.hoverToOpen ? "opacity-50" : ""}>
+              <span
+                className={
+                  !settings.hoverToOpen || settings.handlePosition === "hidden"
+                    ? "opacity-50"
+                    : ""
+                }
+              >
                 悬停触发延迟（{settings.hoverDelayMs} ms）
               </span>
               <input
@@ -340,7 +391,7 @@ export function SettingsModal({
                 min={150}
                 max={600}
                 step={10}
-                disabled={!settings.hoverToOpen}
+                disabled={!settings.hoverToOpen || settings.handlePosition === "hidden"}
                 value={settings.hoverDelayMs}
                 onChange={(e) =>
                   void update({ hoverDelayMs: Number(e.target.value) })
@@ -362,32 +413,6 @@ export function SettingsModal({
                 }
                 className="w-32 accent-[var(--color-accent)]"
               />
-            </div>
-
-            <div className={rowClass}>
-              <span>顶部浮标水平位置</span>
-              <div className="inline-flex rounded-[7px] p-0.5 bg-[var(--color-surface-subtle)] border border-[var(--color-hairline)]">
-                {(
-                  [
-                    ["left", "靠左"],
-                    ["center", "居中"],
-                    ["right", "靠右"],
-                  ] as [HandlePosition, string][]
-                ).map(([pos, label]) => (
-                  <button
-                    key={pos}
-                    type="button"
-                    onClick={() => void update({ handlePosition: pos })}
-                    className={`px-2 py-0.5 rounded-[5px] text-[11px] transition-colors ${
-                      settings.handlePosition === pos
-                        ? "bg-[var(--color-paper)] font-medium shadow-xs"
-                        : "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
             </div>
           </section>
 

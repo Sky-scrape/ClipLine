@@ -28,6 +28,8 @@ import {
   isTauriEnv,
   listenClipboardHistoryMeta,
   listenDragDrop,
+  listenMenubarDndDropFiles,
+  listenMenubarDndDropText,
   listenStoreExternalChanged,
   loadStore,
   resolveImageOriginalUrls,
@@ -620,6 +622,59 @@ export default function App() {
     store,
   ]);
 
+  const importFilesToActiveRack = useCallback(
+    async (rawPaths: string[]) => {
+      const paths = [...new Set(rawPaths)];
+      if (paths.length === 0) return;
+      try {
+        const imported = await importDroppedPaths(paths);
+        if (imported.length === 0) {
+          showToast("未识别到可挂入的文件或文件夹");
+          return;
+        }
+        const newThumbUrls: Record<string, string> = {};
+        const newCards: CardItem[] = imported.map((item, idx) => {
+          if (item.kind === "image" && item.imageFile && item.thumbPath) {
+            newThumbUrls[item.imageFile] = toAssetUrl(item.thumbPath);
+          }
+          return {
+            id: makeId("card"),
+            rackId: activeRackIdRef.current,
+            kind: item.kind,
+            title: item.name,
+            content: "",
+            imageFile: item.imageFile,
+            filePath: item.filePath,
+            fileExt: item.fileExt,
+            storageMode: item.storageMode,
+            clipStyle: randomClipStyle(),
+            tilt: randomTilt(),
+            pinned: false,
+            createdAt: Date.now() + idx,
+          };
+        });
+        if (Object.keys(newThumbUrls).length > 0) {
+          setImageCache((prev) => ({ ...prev, ...newThumbUrls }));
+        }
+        persistStore((prev) => {
+          let cards = prev.cards;
+          for (const c of newCards) {
+            cards = insertCardIntoRack(cards, c);
+          }
+          return { ...prev, cards };
+        });
+        showToast(
+          newCards.length === 1
+            ? `已挂入「${newCards[0].title}」`
+            : `已挂入 ${newCards.length} 个项目`
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "拖入挂起失败");
+      }
+    },
+    [persistStore, showToast]
+  );
+
   // Tauri v2 native drag & drop listener
   useAsyncListener(
     () =>
@@ -634,56 +689,51 @@ export default function App() {
           setPointerLeft(true);
         } else if (ev.type === "drop") {
           setExternalDragOver(false);
-          const paths = [...new Set(ev.paths ?? [])];
-          if (paths.length === 0) return;
-          try {
-            const imported = await importDroppedPaths(paths);
-            if (imported.length === 0) {
-              showToast("未识别到可挂入的文件或文件夹");
-              return;
-            }
-            const newThumbUrls: Record<string, string> = {};
-            const newCards: CardItem[] = imported.map((item, idx) => {
-              if (item.kind === "image" && item.imageFile && item.thumbPath) {
-                newThumbUrls[item.imageFile] = toAssetUrl(item.thumbPath);
-              }
-              return {
-                id: makeId("card"),
-                rackId: activeRackIdRef.current,
-                kind: item.kind,
-                title: item.name,
-                content: "",
-                imageFile: item.imageFile,
-                filePath: item.filePath,
-                fileExt: item.fileExt,
-                storageMode: item.storageMode,
-                clipStyle: randomClipStyle(),
-                tilt: randomTilt(),
-                pinned: false,
-                createdAt: Date.now() + idx,
-              };
-            });
-            if (Object.keys(newThumbUrls).length > 0) {
-              setImageCache((prev) => ({ ...prev, ...newThumbUrls }));
-            }
-            persistStore((prev) => {
-              let cards = prev.cards;
-              for (const c of newCards) {
-                cards = insertCardIntoRack(cards, c);
-              }
-              return { ...prev, cards };
-            });
-            showToast(
-              newCards.length === 1
-                ? `已挂入「${newCards[0].title}」`
-                : `已挂入 ${newCards.length} 个项目`
-            );
-          } catch (err) {
-            showToast(err instanceof Error ? err.message : "拖入挂起失败");
-          }
+          await importFilesToActiveRack(ev.paths ?? []);
         }
       }),
-    [expandedRef, openRack, persistStore, setPointerLeft, showToast]
+    [expandedRef, importFilesToActiveRack, openRack, setPointerLeft]
+  );
+
+  // macOS menubar icon direct drop: files/folders
+  useAsyncListener(
+    () =>
+      listenMenubarDndDropFiles(async (paths) => {
+        await importFilesToActiveRack(paths);
+        if (!expandedRef.current) {
+          await openRack();
+        }
+      }),
+    [expandedRef, importFilesToActiveRack, openRack]
+  );
+
+  // macOS menubar icon direct drop: text or URL
+  useAsyncListener(
+    () =>
+      listenMenubarDndDropText(async (text) => {
+        const isUrl = /^https?:\/\/\S+$/i.test(text);
+        const card: CardItem = {
+          id: makeId("card"),
+          rackId: activeRackIdRef.current,
+          kind: isUrl ? "link" : "text",
+          title: isUrl ? text.replace(/^https?:\/\//i, "").slice(0, 32) : text.slice(0, 24),
+          content: text,
+          url: isUrl ? text : undefined,
+          clipStyle: randomClipStyle(),
+          tilt: randomTilt(),
+          pinned: false,
+          createdAt: Date.now(),
+        };
+        persistStore((prev) => ({
+          ...prev,
+          cards: insertCardIntoRack(prev.cards, card),
+        }));
+        showToast(isUrl ? "已从菜单栏挂入链接" : "已从菜单栏挂入文本");
+        if (!expandedRef.current) {
+          await openRack();
+        }
+      }),
+    [expandedRef, openRack, persistStore, showToast]
   );
 
   const handleHoverPreviewStart = useCallback(
@@ -839,14 +889,42 @@ export default function App() {
 
   const dragEnabled = !searchQuery.trim() && (visibleCards.length > 1 || hasMultipleRacks);
 
+  const handlePos = settings.handlePosition;
+  const isHiddenHandle = handlePos === "hidden";
+  const isSideLeft = handlePos === "side-left";
+  const isSideRight = handlePos === "side-right";
+  const isSideHandle = isSideLeft || isSideRight;
+
+  const stageMotion = isSideLeft
+    ? {
+        initial: { opacity: 0, x: -18, scale: 0.988 },
+        animate: { opacity: 1, x: 0, scale: 1, transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] as const } },
+        exit: { opacity: 0, x: -14, scale: 0.99, transition: { duration: 0.11, ease: [0.4, 0, 1, 1] as const } },
+        origin: "0% 30%",
+      }
+    : isSideRight
+      ? {
+          initial: { opacity: 0, x: 18, scale: 0.988 },
+          animate: { opacity: 1, x: 0, scale: 1, transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] as const } },
+          exit: { opacity: 0, x: 14, scale: 0.99, transition: { duration: 0.11, ease: [0.4, 0, 1, 1] as const } },
+          origin: "100% 30%",
+        }
+      : {
+          initial: { opacity: 0, y: -14, scale: 0.988 },
+          animate: { opacity: 1, y: 0, scale: 1, transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] as const } },
+          exit: { opacity: 0, y: -12, scale: 0.99, transition: { duration: 0.11, ease: [0.4, 0, 1, 1] as const } },
+          origin: "50% 0%",
+        };
+
   return (
     <div className="relative w-full h-full flex flex-col items-center bg-transparent">
-      {!expanded && handleVisible && (
+      {!expanded && handleVisible && !isHiddenHandle && (
         <motion.div
-          key="handle"
-          initial={{ opacity: 0, y: -6 }}
+          key={`handle-${handlePos}`}
+          initial={isSideLeft ? { opacity: 0, x: -6 } : isSideRight ? { opacity: 0, x: 6 } : { opacity: 0, y: -6 }}
           animate={{
             opacity: 1,
+            x: 0,
             y: 0,
             transition: { duration: 0.16, ease: [0.16, 1, 0.3, 1] },
           }}
@@ -855,7 +933,9 @@ export default function App() {
           onMouseLeave={handleHandleMouseLeave}
           onClick={() => void openRack()}
           onWheel={(e) => {
-            if (e.deltaY > 0) void openRack();
+            if (isSideHandle ? Math.abs(e.deltaX) > 0 || Math.abs(e.deltaY) > 0 : e.deltaY > 0) {
+              void openRack();
+            }
           }}
           onDragEnter={(e) => {
             e.preventDefault();
@@ -863,11 +943,27 @@ export default function App() {
           }}
           onDragOver={(e) => e.preventDefault()}
           title={`ClipLine · 悬停、点击或按 ${formatShortcutForDisplay(settings.shortcut)} 呼出`}
-          className="group absolute top-0 left-1/2 -translate-x-1/2 z-40 cursor-pointer px-4 pb-2"
+          className={
+            isSideLeft
+              ? "group absolute left-0 top-1/2 -translate-y-1/2 z-40 cursor-pointer py-3 pr-2"
+              : isSideRight
+                ? "group absolute right-0 top-1/2 -translate-y-1/2 z-40 cursor-pointer py-3 pl-2"
+                : "group absolute top-0 left-1/2 -translate-x-1/2 z-40 cursor-pointer px-4 pb-2"
+          }
         >
-          <div className="h-[11px] w-[112px] rounded-b-[9px] border-x border-b border-hairline bg-handle-bg shadow-[0_2px_6px_rgba(28,27,24,0.1)] backdrop-blur-md flex items-center justify-center transition-all duration-200 ease-out group-hover:h-[15px] group-hover:w-[132px] group-hover:bg-paper">
-            <span className="w-7 h-[2px] rounded-full bg-ink/30 group-hover:w-9 group-hover:bg-accent transition-all duration-200" />
-          </div>
+          {isSideHandle ? (
+            <div
+              className={`w-[11px] h-[92px] border-y border-hairline bg-handle-bg shadow-[0_2px_6px_rgba(28,27,24,0.12)] backdrop-blur-md flex items-center justify-center transition-all duration-200 ease-out group-hover:w-[15px] group-hover:h-[108px] group-hover:bg-paper ${
+                isSideLeft ? "rounded-r-[9px] border-r" : "rounded-l-[9px] border-l"
+              }`}
+            >
+              <span className="h-7 w-[2px] rounded-full bg-ink/30 group-hover:h-9 group-hover:bg-accent transition-all duration-200" />
+            </div>
+          ) : (
+            <div className="h-[11px] w-[112px] rounded-b-[9px] border-x border-b border-hairline bg-handle-bg shadow-[0_2px_6px_rgba(28,27,24,0.1)] backdrop-blur-md flex items-center justify-center transition-all duration-200 ease-out group-hover:h-[15px] group-hover:w-[132px] group-hover:bg-paper">
+              <span className="w-7 h-[2px] rounded-full bg-ink/30 group-hover:w-9 group-hover:bg-accent transition-all duration-200" />
+            </div>
+          )}
         </motion.div>
       )}
 
@@ -875,23 +971,18 @@ export default function App() {
         {expanded && (
           <motion.section
             key="frameless-stage"
-            initial={{ opacity: 0, y: -14, scale: 0.988 }}
-            animate={{
-              opacity: 1,
-              y: 0,
-              scale: 1,
-              transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] },
+            initial={stageMotion.initial}
+            animate={stageMotion.animate}
+            exit={stageMotion.exit}
+            style={{
+              width: stageWidth,
+              willChange: "transform, opacity",
+              transformOrigin: stageMotion.origin,
             }}
-            exit={{
-              opacity: 0,
-              y: -12,
-              scale: 0.99,
-              transition: { duration: 0.11, ease: [0.4, 0, 1, 1] },
-            }}
-            style={{ width: stageWidth, willChange: "transform, opacity", transformOrigin: "50% 0%" }}
             onMouseEnter={() => setPointerLeft(false)}
             onMouseLeave={() => {
-              if (overlayRef.current.type === "none") setPointerLeft(true);
+              const ov = overlayRef.current.type;
+              if (ov === "none" || ov === "history") setPointerLeft(true);
             }}
             onDragOver={
               isTauriEnv()
@@ -978,7 +1069,9 @@ export default function App() {
               onToggleHistory={() =>
                 setOverlay((prev) => (prev.type === "history" ? NO_OVERLAY : { type: "history" }))
               }
-              onCloseHistory={closeOverlay}
+              onCloseHistory={() =>
+                setOverlay((prev) => (prev.type === "history" ? NO_OVERLAY : prev))
+              }
               onClearHistory={() => void clearClipboardHistory()}
               onCopyHistoryItem={(item) => void actions.handleCopyHistoryItem(item)}
               onPromoteHistoryItem={(item) => void actions.handlePromoteHistoryItem(item)}

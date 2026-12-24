@@ -244,6 +244,7 @@ pub fn get_monitor_rect_at_cursor(window: &WebviewWindow) -> Option<MonitorGeome
                 x: (visible.origin.x * scale).round() as i32,
                 y: (top_logical_y * scale).round() as i32,
                 width: (visible.size.width * scale).round() as i32,
+                height: (visible.size.height * scale).round() as i32,
                 scale_factor: scale,
             });
         }
@@ -260,6 +261,7 @@ pub fn get_monitor_rect_at_cursor(window: &WebviewWindow) -> Option<MonitorGeome
         x: pos.x,
         y: pos.y,
         width: size.width as i32,
+        height: size.height as i32,
         scale_factor: monitor.scale_factor(),
     })
 }

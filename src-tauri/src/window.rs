@@ -9,6 +9,10 @@ use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Position
 
 const COLLAPSED_WIDTH: f64 = 210.0;
 const COLLAPSED_HEIGHT: f64 = 26.0;
+const SIDE_HANDLE_WIDTH: f64 = 26.0;
+const SIDE_HANDLE_HEIGHT: f64 = 128.0;
+const SIDE_HANDLE_TOP_OFFSET: f64 = 160.0;
+const MACOS_TOP_BREATHING_GAP: f64 = 12.0;
 const EXPANDED_MAX_WIDTH: f64 = 1020.0;
 const EXPANDED_HEIGHT: f64 = 580.0;
 const MIN_EXPANDED_WIDTH: f64 = 320.0;
@@ -48,11 +52,19 @@ pub fn position_window_top_with_align(
         let phys_h = (logical_h * scale).round() as i32;
         let edge_pad = (24.0 * scale).round() as i32;
         let x = match align {
+            "edge-left" => mon.x,
+            "edge-right" => mon.x + mon.width - phys_w,
             "left" => mon.x + edge_pad,
             "right" => mon.x + mon.width - phys_w - edge_pad,
             _ => mon.x + (mon.width - phys_w) / 2,
         };
-        let y = mon.y;
+        // macOS 展开态比 visibleFrame.top 额外下移 12px，防止操作挂杆标签时过冲触发系统上栏
+        let top_gap = if cfg!(target_os = "macos") && clamp_to_monitor {
+            (MACOS_TOP_BREATHING_GAP * scale).round() as i32
+        } else {
+            0
+        };
+        let y = mon.y + top_gap;
 
         if !platform::position_window_physical(window, x, y, phys_w, phys_h) {
             window
@@ -79,6 +91,69 @@ pub fn position_window_top_with_align(
         height: logical_h,
         foreground_process: None,
     })
+}
+
+/// 根据 handle_position 应用收起态窗口状态：隐藏、左右侧边竖向拉耳或顶部横条。
+pub fn apply_collapsed_window_state(
+    window: &WebviewWindow,
+    handle_position: &str,
+) -> Result<RackExpandResult, String> {
+    if handle_position == "hidden" {
+        let _ = window.hide();
+        return Ok(RackExpandResult {
+            width: 0.0,
+            height: 0.0,
+            foreground_process: None,
+        });
+    }
+
+    if handle_position == "side-left" || handle_position == "side-right" {
+        if let Some(mon) = platform::get_monitor_rect_at_cursor(window) {
+            let scale = if mon.scale_factor > 0.0 {
+                mon.scale_factor
+            } else {
+                1.0
+            };
+            let phys_w = (SIDE_HANDLE_WIDTH * scale).round() as i32;
+            let phys_h = (SIDE_HANDLE_HEIGHT * scale).round() as i32;
+            let x = if handle_position == "side-right" {
+                mon.x + mon.width - phys_w
+            } else {
+                mon.x
+            };
+            let desired_offset = (SIDE_HANDLE_TOP_OFFSET * scale).round() as i32;
+            let max_offset = (mon.height - phys_h - (24.0 * scale).round() as i32).max(0);
+            let y = mon.y + desired_offset.min(max_offset);
+
+            if !platform::position_window_physical(window, x, y, phys_w, phys_h) {
+                window
+                    .set_size(Size::Logical(LogicalSize::new(
+                        SIDE_HANDLE_WIDTH,
+                        SIDE_HANDLE_HEIGHT,
+                    )))
+                    .map_err(|e| e.to_string())?;
+                window
+                    .set_position(Position::Physical(PhysicalPosition::new(x, y)))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        let _ = window.show();
+        return Ok(RackExpandResult {
+            width: SIDE_HANDLE_WIDTH,
+            height: SIDE_HANDLE_HEIGHT,
+            foreground_process: None,
+        });
+    }
+
+    let res = position_window_top_with_align(
+        window,
+        COLLAPSED_WIDTH,
+        COLLAPSED_HEIGHT,
+        false,
+        handle_position,
+    )?;
+    let _ = window.show();
+    Ok(res)
 }
 
 #[cfg(windows)]
@@ -121,6 +196,7 @@ pub fn set_rack_expanded(
 ) -> Result<RackExpandResult, String> {
     let state = app.state::<AppState>();
     state.is_expanded.store(expanded, Ordering::SeqCst);
+    let settings = storage::load_settings(app).unwrap_or_default();
 
     if expanded {
         state.hidden_by_fullscreen.store(false, Ordering::SeqCst);
@@ -131,21 +207,29 @@ pub fn set_rack_expanded(
             .ok()
             .and_then(|g| *g)
             .and_then(platform::get_hwnd_process_name);
-        let mut res = position_window_top_center(window, EXPANDED_MAX_WIDTH, EXPANDED_HEIGHT, true)?;
+
+        let expand_align = match settings.handle_position.as_str() {
+            "side-left" => "edge-left",
+            "side-right" => "edge-right",
+            _ => "center",
+        };
+        let mut res = position_window_top_with_align(
+            window,
+            EXPANDED_MAX_WIDTH,
+            EXPANDED_HEIGHT,
+            true,
+            expand_align,
+        )?;
+        let _ = window.show();
+        #[cfg(target_os = "macos")]
+        let _ = window.set_focus();
+
         res.foreground_process = fg_proc;
         let _ = app.emit("rack-width-changed", res.width);
         Ok(res)
     } else {
-        // The settings panel closes with the rack, so the shortcut recorder cannot stay armed.
         state.shortcut_recording.store(false, Ordering::SeqCst);
-        let settings = storage::load_settings(app).unwrap_or_default();
-        let res = position_window_top_with_align(
-            window,
-            COLLAPSED_WIDTH,
-            COLLAPSED_HEIGHT,
-            false,
-            &settings.handle_position,
-        )?;
+        let res = apply_collapsed_window_state(window, &settings.handle_position)?;
         let _ = set_window_focusable(app, window, false);
         Ok(res)
     }

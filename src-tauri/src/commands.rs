@@ -326,13 +326,7 @@ pub fn save_settings(
 
     if !state.is_expanded.load(Ordering::SeqCst) && saved.handle_position != prev.handle_position {
         if let Some(win) = app.get_webview_window("main") {
-            let _ = win_mgr::position_window_top_with_align(
-                &win,
-                210.0,
-                26.0,
-                false,
-                &saved.handle_position,
-            );
+            let _ = win_mgr::apply_collapsed_window_state(&win, &saved.handle_position);
         }
     }
 
