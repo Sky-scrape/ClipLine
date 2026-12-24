@@ -712,7 +712,7 @@ export default function App() {
 
       const marginX = isImageCard ? 250 : 150;
       const anchorX = Math.max(marginX, Math.min(window.innerWidth - marginX, rect.left + rect.width / 2));
-      const anchorY = isImageCard ? 46 : Math.min(242, rect.bottom + 8);
+      const anchorY = rect.bottom + 8;
 
       hoverPreviewTimerRef.current = window.setTimeout(() => {
         if (isDraggingCardRef.current || overlayRef.current.type !== "none") return;
@@ -1154,7 +1154,7 @@ export default function App() {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 4, scale: 0.97 }}
                   transition={{ duration: 0.14, ease: "easeOut" }}
-                  className="pointer-events-none fixed bottom-4 left-1/2 -translate-x-1/2 z-[75] inline-flex items-center gap-1.5 rounded-full border border-hairline bg-ink text-ink-inverse px-3.5 py-1.5 text-[12px] font-medium tracking-[0.01em] shadow-[0_10px_26px_-6px_rgba(24,22,18,0.38)]"
+                  className="pointer-events-none fixed top-[316px] left-1/2 -translate-x-1/2 z-[75] inline-flex items-center gap-1.5 rounded-full border border-hairline bg-ink text-ink-inverse px-3.5 py-1.5 text-[12px] font-medium tracking-[0.01em] shadow-[0_10px_26px_-6px_rgba(24,22,18,0.38)]"
                 >
                   {(toast.startsWith("已复制") ||
                     toast.startsWith("已打开") ||
@@ -1196,7 +1196,10 @@ export default function App() {
                         imageCache[hoverPreview.card.imageFile]
                       }
                       alt={hoverPreview.card.title}
-                      className="block max-w-[468px] max-h-[304px] w-auto h-auto rounded-[7px] object-contain"
+                      style={{
+                        maxHeight: Math.max(120, Math.min(300, window.innerHeight - hoverPreview.y - 24)),
+                      }}
+                      className="block max-w-[468px] w-auto h-auto rounded-[7px] object-contain"
                     />
                   ) : (
                     <p className="text-[11.5px] leading-[1.55] whitespace-pre-wrap break-words max-h-[110px] overflow-hidden text-[var(--color-ink-secondary)]">

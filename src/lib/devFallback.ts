@@ -179,7 +179,7 @@ export const devFallback = {
 
   setRackExpanded(expanded: boolean): RackExpandResult {
     return expanded
-      ? { width: Math.min(1020, Math.max(320, window.innerWidth - 32)), height: 380 }
+      ? { width: Math.min(1020, Math.max(320, window.innerWidth - 32)), height: 580 }
       : { width: 210, height: 26 };
   },
 

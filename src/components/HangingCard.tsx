@@ -290,7 +290,7 @@ export const HangingCard = memo(function HangingCard({
             onCopy(card, e.shiftKey);
           }
         }}
-        title={tooltip}
+        title={isImage ? undefined : tooltip}
         style={{ width: isImage ? IMAGE_CARD_WIDTH : DEFAULT_CARD_WIDTH }}
         className={`group relative flex flex-col rounded-[11px] border outline-none focus-visible:ring-1 focus-visible:ring-[#2C4A63]/35 ${
           isImage ? "h-[168px] p-1.5 pb-2.5" : "h-[168px] px-3.5 pt-4 pb-3.5"

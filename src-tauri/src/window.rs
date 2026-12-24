@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Position
 const COLLAPSED_WIDTH: f64 = 210.0;
 const COLLAPSED_HEIGHT: f64 = 26.0;
 const EXPANDED_MAX_WIDTH: f64 = 1020.0;
-const EXPANDED_HEIGHT: f64 = 380.0;
+const EXPANDED_HEIGHT: f64 = 580.0;
 const MIN_EXPANDED_WIDTH: f64 = 320.0;
 const MONITOR_HORIZONTAL_MARGIN: f64 = 32.0;
 
