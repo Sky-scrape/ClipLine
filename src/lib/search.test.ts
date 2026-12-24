@@ -4,8 +4,11 @@ import {
   clearFrecencyCacheForTests,
   filterAndRankCards,
   filterClipboardHistory,
+  getLastSearchCandidateCount,
+  hasChineseChars,
   parseSearchQuery,
   recordCardUsage,
+  resetIncrementalSearchCache,
   toPinyinInitials,
 } from "./search";
 
@@ -48,11 +51,21 @@ const SAMPLE_CARDS: CardItem[] = [
     pinned: false,
     createdAt: 4000,
   },
+  {
+    id: "c5",
+    rackId: "work",
+    kind: "text",
+    title: "重庆银行对公账户",
+    content: "长安分行行长电话与下载链接",
+    pinned: false,
+    createdAt: 5000,
+  },
 ];
 
 describe("search engine", () => {
   beforeEach(() => {
     clearFrecencyCacheForTests();
+    resetIncrementalSearchCache();
   });
 
   it("extracts Chinese pinyin initials and preserves ASCII alphanumerics", () => {
@@ -61,22 +74,69 @@ describe("search engine", () => {
     expect(toPinyinInitials("GitHub 仓库")).toBe("githubck");
   });
 
-  it("parses type prefix filters and multi-token queries", () => {
-    const parsed = parseSearchQuery("@img @pin 架构 图");
-    expect(parsed.kinds).toEqual(["image"]);
-    expect(parsed.pinnedOnly).toBe(true);
-    expect(parsed.tokens).toEqual(["架构", "图"]);
+  it("fixes common Chinese polyphone and brand initials", () => {
+    expect(toPinyinInitials("银行")).toBe("yh");
+    expect(toPinyinInitials("重庆银行")).toBe("cqyh");
+    expect(toPinyinInitials("重庆")).toBe("cq");
+    expect(toPinyinInitials("长安")).toBe("ca");
+    expect(toPinyinInitials("音乐")).toBe("yy");
+    expect(toPinyinInitials("厦门")).toBe("xm");
+    expect(toPinyinInitials("阿里巴巴")).toBe("albb");
+    expect(toPinyinInitials("行长")).toBe("hz");
+    expect(toPinyinInitials("重量")).toBe("zl");
+    expect(toPinyinInitials("处理")).toBe("cl");
+    expect(toPinyinInitials("下载")).toBe("xz");
+    expect(toPinyinInitials("调整")).toBe("tz");
+    expect(toPinyinInitials("查询")).toBe("cx");
   });
 
-  it("matches cards by pinyin initials and multi-token AND", () => {
-    const res1 = filterAndRankCards(SAMPLE_CARDS, "shdz");
-    expect(res1.map((c) => c.id)).toEqual(["c1"]);
+  it("classifies query types accurately and marks Chinese tokens", () => {
+    const parsed = parseSearchQuery("@img @pin 架构 .png");
+    expect(parsed.kinds).toEqual(["image"]);
+    expect(parsed.pinnedOnly).toBe(true);
+    expect(parsed.tokens).toEqual(["架构", ".png"]);
+    expect(parsed.tokenHasChinese).toEqual([true, false]);
+    expect(parsed.classification.hasChinese).toBe(true);
+    expect(parsed.classification.hasExtension).toBe(true);
+    expect(parsed.classification.hasTypeFilter).toBe(true);
+    expect(parsed.classification.isMultiWord).toBe(true);
+    expect(hasChineseChars("银行")).toBe(true);
+    expect(hasChineseChars("cqyh")).toBe(false);
+  });
 
-    const res2 = filterAndRankCards(SAMPLE_CARDS, "kp 9131");
-    expect(res2.map((c) => c.id)).toEqual(["c2"]);
+  it("matches cards by pinyin initials, polyphones, and multi-token AND", () => {
+    expect(filterAndRankCards(SAMPLE_CARDS, "shdz").map((c) => c.id)).toEqual(["c1"]);
+    expect(filterAndRankCards(SAMPLE_CARDS, "kp 9131").map((c) => c.id)).toEqual(["c2"]);
+    expect(filterAndRankCards(SAMPLE_CARDS, "@img jgt").map((c) => c.id)).toEqual(["c3"]);
+    expect(filterAndRankCards(SAMPLE_CARDS, "cqyh").map((c) => c.id)).toEqual(["c5"]);
+    expect(filterAndRankCards(SAMPLE_CARDS, "ca hz xz").map((c) => c.id)).toEqual(["c5"]);
+  });
 
-    const res3 = filterAndRankCards(SAMPLE_CARDS, "@img jgt");
-    expect(res3.map((c) => c.id)).toEqual(["c3"]);
+  it("skips pinyin branch for Chinese queries and returns only literal matches", () => {
+    const res = filterAndRankCards(SAMPLE_CARDS, "收货");
+    expect(res.map((c) => c.id)).toEqual(["c1"]);
+
+    const miss = filterAndRankCards(SAMPLE_CARDS, "不存在的中文");
+    expect(miss).toEqual([]);
+  });
+
+  it("narrows candidate pool incrementally when appending characters and resets on deletion", () => {
+    const first = filterAndRankCards(SAMPLE_CARDS, "c");
+    expect(first.length).toBeGreaterThan(1);
+    expect(getLastSearchCandidateCount()).toBe(SAMPLE_CARDS.length);
+
+    const second = filterAndRankCards(SAMPLE_CARDS, "cq");
+    expect(second.map((c) => c.id)).toEqual(["c5"]);
+    expect(getLastSearchCandidateCount()).toBe(first.length);
+
+    const third = filterAndRankCards(SAMPLE_CARDS, "cqy");
+    expect(third.map((c) => c.id)).toEqual(["c5"]);
+    expect(getLastSearchCandidateCount()).toBe(1);
+
+    // Deleting characters resets cleanly to full pool
+    const afterDelete = filterAndRankCards(SAMPLE_CARDS, "s");
+    expect(afterDelete.map((c) => c.id)).toContain("c1");
+    expect(getLastSearchCandidateCount()).toBe(SAMPLE_CARDS.length);
   });
 
   it("boosts frequently and recently used cards via Frecency", () => {
@@ -90,12 +150,13 @@ describe("search engine", () => {
     expect(res[0].id).toBe("c2");
   });
 
-  it("filters clipboard history items with pinyin and @clip", () => {
+  it("filters clipboard history items with pinyin, Chinese, and @clip", () => {
     const history: ClipboardHistoryItem[] = [
-      { id: "h1", kind: "text", preview: "会议纪要总结", text: "会议纪要总结", createdAt: 10 },
+      { id: "h1", kind: "text", preview: "重庆银行对账单", text: "重庆银行对账单", createdAt: 10 },
       { id: "h2", kind: "image", preview: "图片 1200×800", createdAt: 20 },
     ];
-    expect(filterClipboardHistory(history, "@clip hyjy").map((h) => h.id)).toEqual(["h1"]);
+    expect(filterClipboardHistory(history, "@clip cqyh").map((h) => h.id)).toEqual(["h1"]);
+    expect(filterClipboardHistory(history, "@clip 银行").map((h) => h.id)).toEqual(["h1"]);
     expect(filterClipboardHistory(history, "@img").map((h) => h.id)).toEqual(["h2"]);
   });
 });

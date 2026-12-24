@@ -6,17 +6,16 @@ mod store;
 pub use backup::{export_backup_zip, export_rack_zip, import_backup_zip, import_rack_zip};
 pub use media::{
     check_paths_exist, convert_to_managed_file, delete_image, delete_stored_file,
-    get_image_original_path, import_dropped_paths, resolve_image_original_paths,
-    resolve_image_thumb_paths, save_document_base64, save_image_base64,
-    save_image_bytes_with_thumb, save_rgba_image_with_thumb,
+    get_image_original_path, import_dropped_paths, resolve_existing_image_thumb_paths,
+    resolve_image_original_paths, resolve_image_thumb_paths, save_document_base64,
+    save_image_base64, save_image_bytes_with_thumb, save_rgba_image_with_thumb,
 };
 pub use settings::{
     allow_images_asset_scope, change_data_dir, images_dir, load_settings, save_settings_file,
-    thumbs_dir,
 };
 pub use store::{
-    cleanup_orphaned_files, load_store, patch_active_rack, save_store, start_store_saver,
-    start_store_watcher,
+    cleanup_orphaned_files, flush_pending_saves, load_store, patch_active_rack, save_store,
+    start_store_saver, start_store_watcher,
 };
 
 use std::collections::hash_map::RandomState;

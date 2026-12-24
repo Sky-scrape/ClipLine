@@ -1,7 +1,10 @@
-use super::{write_atomic, SETTINGS_FILENAME, SETTINGS_TMP_FILENAME, STORE_FILENAME};
-use crate::models::{AppSettings, AppState};
+use super::{
+    write_atomic, SETTINGS_FILENAME, SETTINGS_TMP_FILENAME, STORE_FILENAME, STORE_TMP_FILENAME,
+};
+use crate::models::{AppSettings, AppState, RackStore};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Manager};
 
 fn normalize_settings(mut settings: AppSettings) -> AppSettings {
@@ -128,12 +131,6 @@ pub fn files_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-pub(crate) fn backups_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = data_dir(app)?.join("backups");
-    fs::create_dir_all(&dir).map_err(|e| format!("无法创建备份目录: {e}"))?;
-    Ok(dir)
-}
-
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     if !src.exists() {
         return Ok(());
@@ -146,10 +143,45 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         if path.is_dir() {
             copy_dir_recursive(&path, &target)?;
         } else if path.is_file() {
+            let expected_len = path.metadata().map(|m| m.len()).ok();
             fs::copy(&path, &target).map_err(|e| format!("复制文件失败: {e}"))?;
+            if let Some(len) = expected_len {
+                let actual_len = target
+                    .metadata()
+                    .map(|m| m.len())
+                    .map_err(|e| format!("校验已复制文件失败: {e}"))?;
+                if actual_len != len {
+                    return Err(format!("复制文件校验失败（大小不一致）: {}", target.display()));
+                }
+            }
         }
     }
     Ok(())
+}
+
+/// Rewrites managed card `file_path` values pointing inside `old_dir/files`
+/// so they point to `new_dir/files`. Returns the number of rewritten cards.
+pub(crate) fn migrate_store_managed_paths(
+    store: &mut RackStore,
+    old_dir: &Path,
+    new_dir: &Path,
+) -> usize {
+    let old_files_dir = old_dir.join("files");
+    let new_files_dir = new_dir.join("files");
+    let mut updated = 0usize;
+
+    for card in &mut store.cards {
+        let Some(ref fp) = card.file_path else {
+            continue;
+        };
+        let fp_path = Path::new(fp);
+        if let Ok(rel) = fp_path.strip_prefix(&old_files_dir) {
+            let next_path = new_files_dir.join(rel);
+            card.file_path = Some(next_path.to_string_lossy().to_string());
+            updated += 1;
+        }
+    }
+    updated
 }
 
 pub fn change_data_dir(
@@ -157,6 +189,9 @@ pub fn change_data_dir(
     new_dir: Option<String>,
     migrate: bool,
 ) -> Result<AppSettings, String> {
+    // Ensure any in-flight save to the old directory finishes before migrating.
+    super::store::flush_pending_saves(app)?;
+
     let old_dir = data_dir(app)?;
     let mut settings = load_settings(app)?;
 
@@ -174,18 +209,113 @@ pub fn change_data_dir(
     };
 
     if migrate && old_dir != target_dir {
+        copy_dir_recursive(&old_dir.join("images"), &target_dir.join("images"))?;
+        copy_dir_recursive(&old_dir.join("files"), &target_dir.join("files"))?;
+
         let old_store = old_dir.join(STORE_FILENAME);
         if old_store.exists() {
             let new_store = target_dir.join(STORE_FILENAME);
-            fs::copy(&old_store, &new_store).map_err(|e| format!("迁移数据文件失败: {e}"))?;
+            let new_store_tmp = target_dir.join(STORE_TMP_FILENAME);
+            let raw = fs::read_to_string(&old_store)
+                .map_err(|e| format!("读取待迁移数据文件失败: {e}"))?;
+            if let Ok(mut parsed) = serde_json::from_str::<RackStore>(&raw) {
+                migrate_store_managed_paths(&mut parsed, &old_dir, &target_dir);
+                let new_files_dir = target_dir.join("files");
+                let mut missing = Vec::new();
+                for card in &parsed.cards {
+                    if card.storage_mode.as_deref() == Some("managed") {
+                        if let Some(ref fp) = card.file_path {
+                            let p = Path::new(fp);
+                            if p.starts_with(&new_files_dir) && !p.is_file() {
+                                missing.push(fp.clone());
+                            }
+                        }
+                    }
+                }
+                if !missing.is_empty() {
+                    let sample = missing.iter().take(3).cloned().collect::<Vec<_>>().join("、");
+                    return Err(format!(
+                        "迁移中止：{} 个托管文件缺失（{}）",
+                        missing.len(),
+                        sample
+                    ));
+                }
+                let json = serde_json::to_vec(&parsed).map_err(|e| e.to_string())?;
+                write_atomic(&new_store, &new_store_tmp, &json)?;
+            } else {
+                fs::copy(&old_store, &new_store).map_err(|e| format!("迁移数据文件失败: {e}"))?;
+            }
         }
-        copy_dir_recursive(&old_dir.join("images"), &target_dir.join("images"))?;
-        copy_dir_recursive(&old_dir.join("files"), &target_dir.join("files"))?;
     }
 
     settings.custom_data_dir = cleaned_new;
     let saved = save_settings_file(app, &settings)?;
+    if let Some(state) = app.try_state::<AppState>() {
+        state.data_dir_epoch.fetch_add(1, Ordering::SeqCst);
+        state.store_dirty.store(false, Ordering::SeqCst);
+    }
     allow_images_asset_scope(app);
     super::store::invalidate_store_cache(app);
+    crate::clipboard::invalidate_image_cache();
     Ok(saved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::CardItem;
+
+    #[test]
+    fn migrate_store_managed_paths_updates_only_old_managed_dir() {
+        let old_dir = PathBuf::from("C:/old_data");
+        let new_dir = PathBuf::from("D:/new_data");
+        let mut store = crate::storage::store::default_store();
+        store.cards.push(CardItem {
+            id: "managed".to_string(),
+            rack_id: "common".to_string(),
+            kind: "file".to_string(),
+            title: "doc".to_string(),
+            content: String::new(),
+            image_file: None,
+            file_path: Some(old_dir.join("files").join("a.pdf").to_string_lossy().to_string()),
+            file_ext: Some("pdf".to_string()),
+            storage_mode: Some("managed".to_string()),
+            url: None,
+            clip_style: None,
+            tilt: None,
+            pinned: None,
+            masked: None,
+            expires_at: None,
+            created_at: 1,
+        });
+        store.cards.push(CardItem {
+            id: "ref".to_string(),
+            rack_id: "common".to_string(),
+            kind: "file".to_string(),
+            title: "ext".to_string(),
+            content: String::new(),
+            image_file: None,
+            file_path: Some("E:/outside/b.pdf".to_string()),
+            file_ext: Some("pdf".to_string()),
+            storage_mode: Some("reference".to_string()),
+            url: None,
+            clip_style: None,
+            tilt: None,
+            pinned: None,
+            masked: None,
+            expires_at: None,
+            created_at: 2,
+        });
+
+        let count = migrate_store_managed_paths(&mut store, &old_dir, &new_dir);
+        assert_eq!(count, 1);
+        assert_eq!(
+            store.cards.iter().find(|c| c.id == "managed").unwrap().file_path,
+            Some(new_dir.join("files").join("a.pdf").to_string_lossy().to_string())
+        );
+        assert_eq!(
+            store.cards.iter().find(|c| c.id == "ref").unwrap().file_path,
+            Some("E:/outside/b.pdf".to_string())
+        );
+    }
 }

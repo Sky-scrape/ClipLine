@@ -1,9 +1,11 @@
 use crate::models::{AppState, RackExpandResult};
 use crate::platform;
 use crate::storage;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Position, Size, WebviewWindow};
+
+static AUTO_PASTE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const COLLAPSED_WIDTH: f64 = 210.0;
 const COLLAPSED_HEIGHT: f64 = 26.0;
@@ -245,27 +247,72 @@ pub fn set_rack_expanded(
     }
 }
 
-/// Zero-dead-wait auto-paste: restores previous foreground window, polls until the OS
-/// confirms focus has returned (typical 4–12ms, capped at 80ms), then fires Ctrl+V / Cmd+V.
+fn run_auto_paste_sequence<FCheck, FPaste>(
+    target_hwnd: Option<isize>,
+    my_seq: u64,
+    current_seq: &AtomicU64,
+    timeout: Duration,
+    poll_interval: Duration,
+    mut is_focused: FCheck,
+    mut simulate_paste: FPaste,
+) -> bool
+where
+    FCheck: FnMut(isize) -> bool,
+    FPaste: FnMut(),
+{
+    let Some(hwnd) = target_hwnd.filter(|&h| h > 0) else {
+        return false;
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        if current_seq.load(Ordering::SeqCst) != my_seq {
+            return false;
+        }
+        if is_focused(hwnd) {
+            if !poll_interval.is_zero() {
+                std::thread::sleep(Duration::from_millis(6));
+            }
+            if current_seq.load(Ordering::SeqCst) != my_seq || !is_focused(hwnd) {
+                return false;
+            }
+            simulate_paste();
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        let sleep_for = (deadline - now).min(poll_interval);
+        if !sleep_for.is_zero() {
+            std::thread::sleep(sleep_for);
+        }
+    }
+}
+
+/// Safe auto-paste: restores previous foreground window, polls until the OS confirms
+/// focus has returned (capped at 120ms), and NEVER simulates Ctrl+V / Cmd+V if the
+/// target window is missing, invalid, superseded, or focus recovery times out.
 pub fn trigger_auto_paste(app: &AppHandle, window: &WebviewWindow) {
+    let my_seq = AUTO_PASTE_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let state = app.state::<AppState>();
     state.is_expanded.store(false, Ordering::SeqCst);
     let _ = platform::set_window_focusable(window, false);
     let target_hwnd = restore_prev_foreground(app);
     std::thread::spawn(move || {
-        if let Some(hwnd) = target_hwnd {
-            let deadline = Instant::now() + Duration::from_millis(80);
-            while Instant::now() < deadline {
-                if platform::is_foreground_window(hwnd) {
-                    std::thread::sleep(Duration::from_millis(6));
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(4));
-            }
-        } else {
-            std::thread::sleep(Duration::from_millis(25));
+        let pasted = run_auto_paste_sequence(
+            target_hwnd,
+            my_seq,
+            &AUTO_PASTE_SEQ,
+            Duration::from_millis(120),
+            Duration::from_millis(4),
+            platform::is_foreground_window,
+            platform::simulate_ctrl_v,
+        );
+        if !pasted {
+            eprintln!(
+                "[ClipLine] 未能确认目标窗口焦点，已跳过自动粘贴，内容仍保留在剪贴板。"
+            );
         }
-        platform::simulate_ctrl_v();
     });
 }
 
@@ -302,4 +349,99 @@ pub fn trigger_toggle_rack(app: &AppHandle) {
     }
 
     let _ = app.emit("toggle-rack", ());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn auto_paste_skips_when_target_missing_or_invalid() {
+        let seq = AtomicU64::new(1);
+        let pasted = AtomicBool::new(false);
+        assert!(!run_auto_paste_sequence(
+            None,
+            1,
+            &seq,
+            Duration::from_millis(10),
+            Duration::ZERO,
+            |_| true,
+            || pasted.store(true, Ordering::SeqCst),
+        ));
+        assert!(!run_auto_paste_sequence(
+            Some(0),
+            1,
+            &seq,
+            Duration::from_millis(10),
+            Duration::ZERO,
+            |_| true,
+            || pasted.store(true, Ordering::SeqCst),
+        ));
+        assert!(!run_auto_paste_sequence(
+            Some(-1),
+            1,
+            &seq,
+            Duration::from_millis(10),
+            Duration::ZERO,
+            |_| true,
+            || pasted.store(true, Ordering::SeqCst),
+        ));
+        assert!(!pasted.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn auto_paste_skips_when_focus_times_out() {
+        let seq = AtomicU64::new(1);
+        let pasted = AtomicBool::new(false);
+        let ok = run_auto_paste_sequence(
+            Some(42),
+            1,
+            &seq,
+            Duration::from_millis(10),
+            Duration::from_millis(2),
+            |_| false,
+            || pasted.store(true, Ordering::SeqCst),
+        );
+        assert!(!ok);
+        assert!(!pasted.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn auto_paste_skips_when_superseded_by_newer_seq() {
+        let seq = AtomicU64::new(2);
+        let pasted = AtomicBool::new(false);
+        let ok = run_auto_paste_sequence(
+            Some(42),
+            1,
+            &seq,
+            Duration::from_millis(10),
+            Duration::ZERO,
+            |_| true,
+            || pasted.store(true, Ordering::SeqCst),
+        );
+        assert!(!ok);
+        assert!(!pasted.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn auto_paste_pastes_when_focus_returns() {
+        let seq = AtomicU64::new(1);
+        let pasted = AtomicBool::new(false);
+        let mut checks = 0;
+        let ok = run_auto_paste_sequence(
+            Some(42),
+            1,
+            &seq,
+            Duration::from_millis(50),
+            Duration::ZERO,
+            |hwnd| {
+                checks += 1;
+                hwnd == 42 && checks >= 2
+            },
+            || pasted.store(true, Ordering::SeqCst),
+        );
+        assert!(ok);
+        assert!(pasted.load(Ordering::SeqCst));
+    }
 }

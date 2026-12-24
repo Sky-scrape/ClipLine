@@ -2,6 +2,9 @@ import type { CardItem, CardKind, ClipboardHistoryItem } from "../types";
 
 const FRECENCY_STORAGE_KEY = "clipline_frecency_v1";
 const MAX_FRECENCY_ENTRIES = 300;
+const CJK_RE = /[\u4e00-\u9fff]/;
+const EXT_TOKEN_RE = /^\.[a-z0-9]{1,8}$/i;
+const ASCII_ALNUM_RE = /^[a-z0-9_-]+$/i;
 
 interface FrecencyRecord {
   count: number;
@@ -37,6 +40,128 @@ const PINYIN_BOUNDARIES: ReadonlyArray<readonly [string, string]> = [
   ["z", "匝"],
 ];
 
+// Phrase-level polyphone / brand / proper-noun corrections (checked longest-first at each index).
+const POLYPHONE_PHRASES: ReadonlyArray<readonly [string, string]> = [
+  ["重庆银行", "cqyh"],
+  ["阿里巴巴", "albb"],
+  ["银行卡", "yhk"],
+  ["银行", "yh"],
+  ["行长", "hz"],
+  ["同行", "th"],
+  ["央行", "yh"],
+  ["支行", "zh"],
+  ["分行", "fh"],
+  ["总行", "zh"],
+  ["建行", "jh"],
+  ["工行", "gh"],
+  ["农行", "nh"],
+  ["招行", "zh"],
+  ["中行", "zh"],
+  ["交行", "jh"],
+  ["单行", "dh"],
+  ["换行", "hh"],
+  ["行业", "hy"],
+  ["行动", "xd"],
+  ["行程", "xc"],
+  ["行政", "xz"],
+  ["重庆", "cq"],
+  ["重新", "cx"],
+  ["重复", "cf"],
+  ["重启", "cq"],
+  ["重命名", "cmm"],
+  ["重做", "cz"],
+  ["重置", "cz"],
+  ["重试", "cs"],
+  ["重量", "zl"],
+  ["重要", "zy"],
+  ["重点", "zd"],
+  ["重视", "zs"],
+  ["权重", "qz"],
+  ["严重", "yz"],
+  ["长安", "ca"],
+  ["长度", "cd"],
+  ["长期", "cq"],
+  ["长按", "ca"],
+  ["成长", "cz"],
+  ["音乐", "yy"],
+  ["快乐", "kl"],
+  ["娱乐", "yl"],
+  ["乐队", "yd"],
+  ["乐器", "yq"],
+  ["厦门", "xm"],
+  ["处理", "cl"],
+  ["处罚", "cf"],
+  ["处置", "cz"],
+  ["处方", "cf"],
+  ["到处", "dc"],
+  ["下载", "xz"],
+  ["加载", "jz"],
+  ["转载", "zz"],
+  ["卸载", "xz"],
+  ["调整", "tz"],
+  ["调试", "ts"],
+  ["调优", "ty"],
+  ["调节", "tj"],
+  ["调配", "tp"],
+  ["调查", "dc"],
+  ["调研", "dy"],
+  ["调用", "dy"],
+  ["调度", "dd"],
+  ["回调", "hd"],
+  ["音调", "yd"],
+  ["声调", "sd"],
+  ["单调", "dd"],
+  ["查询", "cx"],
+  ["查看", "ck"],
+  ["查找", "cz"],
+  ["检查", "jc"],
+  ["排查", "pc"],
+  ["审查", "sc"],
+  ["复查", "fc"],
+  ["核查", "hc"],
+  ["查重", "cc"],
+  ["朝阳", "cy"],
+  ["朝向", "cx"],
+  ["会计", "kj"],
+  ["便宜", "py"],
+  ["方便", "fb"],
+  ["单据", "dj"],
+  ["菜单", "cd"],
+  ["表单", "bd"],
+  ["清单", "qd"],
+  ["订单", "dd"],
+  ["账单", "zd"],
+];
+
+// Single-character overrides for frequent polyphones where GB2312 collator ordering is inaccurate.
+const POLYPHONE_CHAR_OVERRIDES: Readonly<Record<string, string>> = {
+  查: "c",
+  重: "z",
+  行: "x",
+  长: "c",
+  乐: "l",
+  调: "t",
+  载: "z",
+  处: "c",
+  厦: "x",
+  阿: "a",
+  里: "l",
+};
+
+const PHRASE_INDEX = new Map<string, Array<readonly [string, string]>>();
+for (const entry of POLYPHONE_PHRASES) {
+  const first = entry[0][0];
+  let bucket = PHRASE_INDEX.get(first);
+  if (!bucket) {
+    bucket = [];
+    PHRASE_INDEX.set(first, bucket);
+  }
+  bucket.push(entry);
+}
+for (const bucket of PHRASE_INDEX.values()) {
+  bucket.sort((a, b) => b[0].length - a[0].length);
+}
+
 let zhCollator: Intl.Collator | null = null;
 const charInitialCache = new Map<string, string>();
 
@@ -50,11 +175,18 @@ function getZhCollator(): Intl.Collator | null {
   }
 }
 
+export function hasChineseChars(text: string): boolean {
+  return CJK_RE.test(text);
+}
+
 export function charToPinyinInitial(ch: string): string {
   const code = ch.charCodeAt(0);
   if (code < 0x4e00 || code > 0x9fff) {
     return ch.toLowerCase();
   }
+  const override = POLYPHONE_CHAR_OVERRIDES[ch];
+  if (override !== undefined) return override;
+
   const cached = charInitialCache.get(ch);
   if (cached !== undefined) return cached;
 
@@ -86,6 +218,21 @@ export function toPinyinInitials(text: string): string {
   let out = "";
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
+    const bucket = PHRASE_INDEX.get(ch);
+    if (bucket) {
+      let matched = false;
+      for (let b = 0; b < bucket.length; b++) {
+        const [phrase, initials] = bucket[b];
+        if (text.startsWith(phrase, i)) {
+          out += initials;
+          i += phrase.length - 1;
+          matched = true;
+          break;
+        }
+      }
+      if (matched) continue;
+    }
+
     const code = ch.charCodeAt(0);
     if (code >= 0x4e00 && code <= 0x9fff) {
       out += charToPinyinInitial(ch);
@@ -100,12 +247,24 @@ export function toPinyinInitials(text: string): string {
   return out;
 }
 
+export interface QueryClassification {
+  hasChinese: boolean;
+  hasAsciiOrPinyin: boolean;
+  hasExtension: boolean;
+  hasTypeFilter: boolean;
+  isMultiWord: boolean;
+  isClipboardQuery: boolean;
+}
+
 export interface ParsedSearchQuery {
   raw: string;
+  normalized: string;
   tokens: string[];
+  tokenHasChinese: boolean[];
   kinds: CardKind[];
   pinnedOnly: boolean;
   clipboardOnly: boolean;
+  classification: QueryClassification;
 }
 
 const FILTER_ALIAS_KIND: Record<string, CardKind> = {
@@ -127,11 +286,16 @@ const FILTER_ALIAS_KIND: Record<string, CardKind> = {
 };
 
 export function parseSearchQuery(raw: string): ParsedSearchQuery {
-  const parts = raw.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const normalized = raw.trim().toLowerCase();
+  const parts = normalized ? normalized.split(/\s+/).filter(Boolean) : [];
   const tokens: string[] = [];
+  const tokenHasChinese: boolean[] = [];
   const kinds: CardKind[] = [];
   let pinnedOnly = false;
   let clipboardOnly = false;
+  let hasChinese = false;
+  let hasAsciiOrPinyin = false;
+  let hasExtension = false;
 
   for (const part of parts) {
     if (part in FILTER_ALIAS_KIND) {
@@ -142,14 +306,36 @@ export function parseSearchQuery(raw: string): ParsedSearchQuery {
     } else if (part === "@clip" || part === "@history" || part === "@剪贴板") {
       clipboardOnly = true;
     } else {
+      const isZh = hasChineseChars(part);
+      if (isZh) hasChinese = true;
+      else if (EXT_TOKEN_RE.test(part)) hasExtension = true;
+      else if (ASCII_ALNUM_RE.test(part)) hasAsciiOrPinyin = true;
       tokens.push(part);
+      tokenHasChinese.push(isZh);
     }
   }
 
-  return { raw, tokens, kinds, pinnedOnly, clipboardOnly };
+  return {
+    raw,
+    normalized,
+    tokens,
+    tokenHasChinese,
+    kinds,
+    pinnedOnly,
+    clipboardOnly,
+    classification: {
+      hasChinese,
+      hasAsciiOrPinyin,
+      hasExtension,
+      hasTypeFilter: kinds.length > 0 || pinnedOnly,
+      isMultiWord: tokens.length > 1,
+      isClipboardQuery: clipboardOnly,
+    },
+  };
 }
 
 let frecencyCache: FrecencyMap | null = null;
+let frecencyVersion = 0;
 
 function loadFrecencyMap(): FrecencyMap {
   if (frecencyCache) return frecencyCache;
@@ -176,6 +362,7 @@ export function recordCardUsage(cardId: string, now = Date.now()): void {
     count: (prev?.count ?? 0) + 1,
     lastUsedAt: now,
   };
+  frecencyVersion += 1;
 
   // Prune least recently used if over cap
   const keys = Object.keys(map);
@@ -207,6 +394,7 @@ export function getFrecencyScore(cardId: string, now = Date.now()): number {
 
 export function clearFrecencyCacheForTests(): void {
   frecencyCache = {};
+  frecencyVersion += 1;
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.removeItem(FRECENCY_STORAGE_KEY);
@@ -216,6 +404,34 @@ export function clearFrecencyCacheForTests(): void {
   }
 }
 
+interface IncrementalSearchCache {
+  cardsRef: CardItem[];
+  racksRef: Record<string, string> | undefined;
+  filterKey: string;
+  prevQuery: string;
+  prevResult: CardItem[];
+  frecencyVersion: number;
+}
+
+let incrementalCache: IncrementalSearchCache | null = null;
+let lastCandidatePoolSize = 0;
+
+export function resetIncrementalSearchCache(): void {
+  incrementalCache = null;
+  lastCandidatePoolSize = 0;
+}
+
+/** Diagnostic helper used by unit tests to confirm incremental candidate narrowing fired. */
+export function getLastSearchCandidateCount(): number {
+  return lastCandidatePoolSize;
+}
+
+function makeFilterKey(parsed: ParsedSearchQuery): string {
+  const sortedKinds =
+    parsed.kinds.length > 1 ? [...parsed.kinds].sort().join(",") : parsed.kinds[0] ?? "";
+  return `${sortedKinds}|${parsed.pinnedOnly ? 1 : 0}|${parsed.clipboardOnly ? 1 : 0}`;
+}
+
 export function filterAndRankCards(
   cards: CardItem[],
   rawQuery: string,
@@ -223,15 +439,64 @@ export function filterAndRankCards(
   now = Date.now()
 ): CardItem[] {
   const parsed = parseSearchQuery(rawQuery);
-  if (parsed.clipboardOnly) return [];
+  if (parsed.clipboardOnly) {
+    lastCandidatePoolSize = 0;
+    return [];
+  }
   if (parsed.tokens.length === 0 && parsed.kinds.length === 0 && !parsed.pinnedOnly) {
+    lastCandidatePoolSize = cards.length;
+    resetIncrementalSearchCache();
     return cards;
   }
 
+  const filterKey = makeFilterKey(parsed);
+  const canNarrow =
+    incrementalCache !== null &&
+    incrementalCache.cardsRef === cards &&
+    incrementalCache.racksRef === rackNamesById &&
+    incrementalCache.filterKey === filterKey &&
+    incrementalCache.prevQuery.length > 0 &&
+    parsed.normalized.startsWith(incrementalCache.prevQuery);
+
+  // If the normalized query is identical and frecency didn't change, return previous result.
+  if (
+    canNarrow &&
+    incrementalCache !== null &&
+    parsed.normalized === incrementalCache.prevQuery &&
+    incrementalCache.frecencyVersion === frecencyVersion
+  ) {
+    lastCandidatePoolSize = incrementalCache.prevResult.length;
+    return incrementalCache.prevResult;
+  }
+
+  const candidatePool = canNarrow && incrementalCache ? incrementalCache.prevResult : cards;
+  lastCandidatePoolSize = candidatePool.length;
+
+  // Precompute rack-name lowercase & pinyin initials once per rack.
+  const rackLowerCache = new Map<string, string>();
+  const rackInitialsCache = new Map<string, string>();
+  const getRackLower = (rackId: string): string => {
+    let val = rackLowerCache.get(rackId);
+    if (val === undefined) {
+      val = (rackNamesById?.[rackId] ?? "").toLowerCase();
+      rackLowerCache.set(rackId, val);
+    }
+    return val;
+  };
+  const getRackInitials = (rackId: string): string => {
+    let val = rackInitialsCache.get(rackId);
+    if (val === undefined) {
+      val = toPinyinInitials(rackNamesById?.[rackId] ?? "");
+      rackInitialsCache.set(rackId, val);
+    }
+    return val;
+  };
+
+  const hasAnyAsciiToken = parsed.tokenHasChinese.some((isZh) => !isZh);
   const scored: Array<{ card: CardItem; score: number; index: number }> = [];
 
-  for (let i = 0; i < cards.length; i++) {
-    const card = cards[i];
+  for (let i = 0; i < candidatePool.length; i++) {
+    const card = candidatePool[i];
     if (parsed.pinnedOnly && !card.pinned) continue;
     if (parsed.kinds.length > 0 && !parsed.kinds.includes(card.kind)) continue;
 
@@ -245,57 +510,86 @@ export function filterAndRankCards(
     }
 
     const titleLower = card.title.toLowerCase();
-    const contentLower = card.content.toLowerCase();
-    const urlLower = (card.url ?? "").toLowerCase();
-    const pathLower = (card.filePath ?? "").toLowerCase();
-    const extLower = (card.fileExt ?? "").toLowerCase();
-    const rackLower = (rackNamesById?.[card.rackId] ?? "").toLowerCase();
+    // Lazily populated ONLY when title did not match a token.
+    let contentLower: string | null = null;
+    let urlLower: string | null = null;
+    let pathLower: string | null = null;
+    let extLower: string | null = null;
+    let rackLower: string | null = null;
 
+    // Lazily populated ONLY when a non-Chinese token misses literal matching.
     let titleInitials: string | null = null;
     let contentInitials: string | null = null;
-    let rackInitials: string | null = null;
 
     let allMatched = true;
     let score = 0;
 
-    for (const token of parsed.tokens) {
+    for (let t = 0; t < parsed.tokens.length; t++) {
+      const token = parsed.tokens[t];
       if (titleLower === token) {
         score += 100;
-      } else if (titleLower.startsWith(token)) {
+        continue;
+      }
+      if (titleLower.startsWith(token)) {
         score += 65;
-      } else if (titleLower.includes(token)) {
+        continue;
+      }
+      if (titleLower.includes(token)) {
         score += 45;
-      } else if (
-        contentLower.includes(token) ||
-        urlLower.includes(token) ||
-        pathLower.includes(token) ||
-        extLower.includes(token) ||
-        rackLower.includes(token)
-      ) {
+        continue;
+      }
+
+      if (contentLower === null) contentLower = card.content.toLowerCase();
+      if (contentLower.includes(token)) {
         score += 22;
-      } else {
-        if (titleInitials === null) titleInitials = toPinyinInitials(card.title);
-        if (titleInitials.includes(token)) {
-          score += 36;
-          continue;
-        }
-        if (rackInitials === null) {
-          rackInitials = toPinyinInitials(rackNamesById?.[card.rackId] ?? "");
-        }
-        if (rackInitials.includes(token)) {
-          score += 20;
-          continue;
-        }
-        if (contentInitials === null) {
-          contentInitials = toPinyinInitials(card.content.slice(0, 120));
-        }
-        if (contentInitials.includes(token)) {
-          score += 15;
-          continue;
-        }
+        continue;
+      }
+      if (urlLower === null) urlLower = (card.url ?? "").toLowerCase();
+      if (urlLower.includes(token)) {
+        score += 22;
+        continue;
+      }
+      if (pathLower === null) pathLower = (card.filePath ?? "").toLowerCase();
+      if (pathLower.includes(token)) {
+        score += 22;
+        continue;
+      }
+      if (extLower === null) extLower = (card.fileExt ?? "").toLowerCase();
+      if (extLower.includes(token)) {
+        score += 22;
+        continue;
+      }
+      if (rackLower === null) rackLower = getRackLower(card.rackId);
+      if (rackLower.includes(token)) {
+        score += 22;
+        continue;
+      }
+
+      // Skip pinyin matching completely when the token contains Chinese characters.
+      if (!hasAnyAsciiToken || parsed.tokenHasChinese[t]) {
         allMatched = false;
         break;
       }
+
+      if (titleInitials === null) titleInitials = toPinyinInitials(card.title);
+      if (titleInitials.includes(token)) {
+        score += 36;
+        continue;
+      }
+      if (getRackInitials(card.rackId).includes(token)) {
+        score += 20;
+        continue;
+      }
+      if (contentInitials === null) {
+        contentInitials = toPinyinInitials(card.content.slice(0, 120));
+      }
+      if (contentInitials.includes(token)) {
+        score += 15;
+        continue;
+      }
+
+      allMatched = false;
+      break;
     }
 
     if (!allMatched) continue;
@@ -304,7 +598,18 @@ export function filterAndRankCards(
   }
 
   scored.sort((a, b) => b.score - a.score || a.index - b.index);
-  return scored.map((item) => item.card);
+  const result = scored.map((item) => item.card);
+
+  incrementalCache = {
+    cardsRef: cards,
+    racksRef: rackNamesById,
+    filterKey,
+    prevQuery: parsed.normalized,
+    prevResult: result,
+    frecencyVersion,
+  };
+
+  return result;
 }
 
 export function filterClipboardHistory(
@@ -324,10 +629,13 @@ export function filterClipboardHistory(
     if (parsed.tokens.length === 0) return true;
     const text = `${item.preview} ${item.text ?? ""}`.toLowerCase();
     let initials: string | null = null;
-    return parsed.tokens.every((token) => {
-      if (text.includes(token)) return true;
+    for (let t = 0; t < parsed.tokens.length; t++) {
+      const token = parsed.tokens[t];
+      if (text.includes(token)) continue;
+      if (parsed.tokenHasChinese[t]) return false;
       if (initials === null) initials = toPinyinInitials(item.preview);
-      return initials.includes(token);
-    });
+      if (!initials.includes(token)) return false;
+    }
+    return true;
   });
 }

@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { FILE_MANAGER_NAME } from "../lib/platform";
 import type {
   AppSettings,
@@ -102,6 +102,10 @@ export function useCardActions({
   closeOverlay,
   showToast,
 }: UseCardActionsOptions) {
+  // Prevents rapid duplicate copy + auto-paste pairs from interleaving.
+  const copyOpInFlightRef = useRef(false);
+  const copyOpTokenRef = useRef(0);
+
   const hydrateLinkTitle = useCallback(
     (cardId: string, targetUrl: string) => {
       void fetchLinkMetadata(targetUrl)
@@ -281,40 +285,50 @@ export function useCardActions({
           return;
         }
 
-        if (card.kind === "image" && card.imageFile) {
-          await copyImage(card.imageFile);
-        } else {
-          let textToCopy = card.content;
-          if (hasTemplateVariables(textToCopy)) {
-            let clipText = "";
-            if (needsClipboardVariable(textToCopy)) {
-              try {
-                const payload = await readClipboard();
-                if ((payload.kind === "text" || payload.kind === "link") && payload.text) {
-                  clipText = payload.text;
+        if (copyOpInFlightRef.current) return;
+        copyOpInFlightRef.current = true;
+        const opToken = ++copyOpTokenRef.current;
+        try {
+          if (card.kind === "image" && card.imageFile) {
+            await copyImage(card.imageFile);
+          } else {
+            let textToCopy = card.content;
+            if (hasTemplateVariables(textToCopy)) {
+              let clipText = "";
+              if (needsClipboardVariable(textToCopy)) {
+                try {
+                  const payload = await readClipboard();
+                  if ((payload.kind === "text" || payload.kind === "link") && payload.text) {
+                    clipText = payload.text;
+                  }
+                } catch {
+                  clipText = "";
                 }
-              } catch {
-                clipText = "";
               }
+              textToCopy = resolveTemplateVariables(textToCopy, clipText);
             }
-            textToCopy = resolveTemplateVariables(textToCopy, clipText);
+            await copyText(textToCopy);
           }
-          await copyText(textToCopy);
+
+          if (opToken !== copyOpTokenRef.current) return;
+          recordCardUsage(card.id);
+          playClipSound("copy", card.clipStyle, settings.soundEnabled);
+
+          const copyToast = `已复制「${card.title || (card.kind === "image" ? "图片" : "便签")}」`;
+
+          if (settings.autoPaste && canAutoClose(shiftKey)) {
+            // Zero-dead-wait auto-paste: immediately fold rack and trigger OS-focus-confirmed paste
+            void closeRack();
+            await autoPasteAfterCopy().catch(() => {});
+            return;
+          }
+
+          finishWithFeedback(copyToast);
+        } finally {
+          if (opToken === copyOpTokenRef.current) {
+            copyOpInFlightRef.current = false;
+          }
         }
-
-        recordCardUsage(card.id);
-        playClipSound("copy", card.clipStyle, settings.soundEnabled);
-
-        const copyToast = `已复制「${card.title || (card.kind === "image" ? "图片" : "便签")}」`;
-
-        if (settings.autoPaste && canAutoClose(shiftKey)) {
-          // Zero-dead-wait auto-paste: immediately fold rack and trigger OS-focus-confirmed paste
-          void closeRack();
-          void autoPasteAfterCopy();
-          return;
-        }
-
-        finishWithFeedback(copyToast);
       } catch (err) {
         showToast(err instanceof Error ? err.message : "操作失败");
       }
@@ -424,18 +438,26 @@ export function useCardActions({
 
   const handleCopyHistoryItem = useCallback(
     async (item: ClipboardHistoryItem) => {
+      if (copyOpInFlightRef.current) return;
+      copyOpInFlightRef.current = true;
+      const opToken = ++copyOpTokenRef.current;
       try {
         await copyClipboardHistoryItem(item.id);
+        if (opToken !== copyOpTokenRef.current) return;
         playClipSound("copy", "wood", settings.soundEnabled);
         closeOverlay();
         if (settings.autoPaste && canAutoClose()) {
           void closeRack();
-          void autoPasteAfterCopy();
+          await autoPasteAfterCopy().catch(() => {});
           return;
         }
         showToast("已复制到剪贴板");
       } catch (err) {
         showToast(err instanceof Error ? err.message : "复制失败");
+      } finally {
+        if (opToken === copyOpTokenRef.current) {
+          copyOpInFlightRef.current = false;
+        }
       }
     },
     [canAutoClose, closeOverlay, closeRack, settings.autoPaste, settings.soundEnabled, showToast]

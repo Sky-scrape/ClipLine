@@ -71,12 +71,15 @@ export async function loadStore(): Promise<RackStore> {
   return isTauriEnv() ? invoke<RackStore>("load_store") : devFallback.loadStore();
 }
 
-export async function saveStore(store: RackStore): Promise<void> {
+export async function saveStore(store: RackStore): Promise<number | void> {
   if (isTauriEnv()) {
-    await invoke("save_store", { store });
-    return;
+    return invoke<number | void>("save_store", { store });
   }
   devFallback.saveStore(store);
+}
+
+export async function saveRackStore(store: RackStore): Promise<number | void> {
+  return saveStore(store);
 }
 
 export async function patchActiveRack(rackId: string): Promise<void> {
@@ -218,6 +221,20 @@ export async function resolveImageOriginalUrls(
     return urls;
   }
   return devFallback.resolveImageThumbUrls(imageFiles);
+}
+
+export async function resolveImagePaths(
+  imageFiles: string[]
+): Promise<Record<string, string>> {
+  return resolveImageThumbUrls(imageFiles);
+}
+
+export async function resolveSingleImagePath(
+  imageFile: string
+): Promise<string | null> {
+  if (!imageFile) return null;
+  const urls = await resolveImageThumbUrls([imageFile]);
+  return urls[imageFile] ?? null;
 }
 
 export async function importDroppedPaths(paths: string[]): Promise<ImportedDropItem[]> {
@@ -418,6 +435,17 @@ export async function getClipboardHistory(): Promise<ClipboardHistoryItem[]> {
     imageDataUrl:
       item.imageDataUrl ?? (item.thumbPath ? convertFileSrc(item.thumbPath) : undefined),
   }));
+}
+
+export async function getClipboardHistoryPreview(
+  id: string,
+  hd: boolean
+): Promise<string | null> {
+  if (!id) return null;
+  if (isTauriEnv()) {
+    return invoke<string | null>("get_clipboard_history_preview", { id, hd });
+  }
+  return devFallback.getClipboardHistoryPreview(id, hd);
 }
 
 export async function clearClipboardHistory(): Promise<void> {

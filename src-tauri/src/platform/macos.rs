@@ -175,7 +175,7 @@ pub fn restore_foreground_window(hwnd_val: isize) {
 
 pub fn is_foreground_window(hwnd_val: isize) -> bool {
     if hwnd_val <= 0 {
-        return true;
+        return false;
     }
     NSWorkspace::sharedWorkspace()
         .frontmostApplication()
@@ -330,7 +330,31 @@ pub fn start_clipboard_listener(app: AppHandle) {
         .ok();
 }
 
-pub fn wait_dir_change(_dir: &Path, timeout_ms: u32) -> bool {
-    std::thread::sleep(Duration::from_millis(timeout_ms as u64));
-    false
+fn rack_data_stamp(dir: &Path) -> Option<(u64, u128)> {
+    let meta = std::fs::metadata(dir.join("rack_data.json")).ok()?;
+    let modified_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some((meta.len(), modified_ns))
+}
+
+/// Lightweight polling watcher for macOS sync directories: checks `rack_data.json`
+/// size and modification timestamp until it changes or `timeout_ms` elapses.
+pub fn wait_dir_change(dir: &Path, timeout_ms: u32) -> bool {
+    const POLL_STEP: Duration = Duration::from_millis(250);
+    let initial = rack_data_stamp(dir);
+    let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms as u64);
+    loop {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::sleep((deadline - now).min(POLL_STEP));
+        if rack_data_stamp(dir) != initial {
+            return true;
+        }
+    }
 }

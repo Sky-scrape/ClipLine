@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import {
   AlertTriangle,
@@ -40,6 +40,14 @@ interface HangingCardProps {
   isScrolling?: boolean;
   arcY: number;
   arcAngle: number;
+  absIdx?: number;
+  onRegisterMotionNode?: (
+    cardId: string,
+    absIdx: number,
+    arcEl: HTMLDivElement | null,
+    swayEl: HTMLDivElement | null,
+    swayWeight: number
+  ) => void;
   quickIndex?: number;
   dragEnabled: boolean;
   onCopy: (card: CardItem, shiftKey?: boolean) => void;
@@ -143,6 +151,8 @@ export const HangingCard = memo(function HangingCard({
   isScrolling = false,
   arcY,
   arcAngle,
+  absIdx = 0,
+  onRegisterMotionNode,
   quickIndex,
   dragEnabled,
   onCopy,
@@ -156,6 +166,8 @@ export const HangingCard = memo(function HangingCard({
   shouldSuppressClick,
 }: HangingCardProps) {
   const [hovered, setHovered] = useState(false);
+  const arcLayerRef = useRef<HTMLDivElement | null>(null);
+  const swayLayerRef = useRef<HTMLDivElement | null>(null);
   const rawTilt = card.tilt ?? 0;
   const baseTilt = Number(Math.max(-8, Math.min(8, rawTilt * 0.35)).toFixed(2));
   const isImage = card.kind === "image";
@@ -179,6 +191,14 @@ export const HangingCard = memo(function HangingCard({
 
   const swayWeight = isImage ? 1.15 : isLink ? 0.96 : 1.0;
   const targetX = isDragging ? 0 : shiftX;
+
+  useEffect(() => {
+    if (!onRegisterMotionNode) return;
+    onRegisterMotionNode(card.id, absIdx, arcLayerRef.current, swayLayerRef.current, swayWeight);
+    return () => {
+      onRegisterMotionNode(card.id, absIdx, null, null, swayWeight);
+    };
+  }, [onRegisterMotionNode, card.id, absIdx, swayWeight]);
 
   return (
     <motion.div
@@ -209,8 +229,6 @@ export const HangingCard = memo(function HangingCard({
         {
           zIndex: isDragging ? 50 : hovered ? 25 : 10,
           touchAction: "none",
-          "--card-arc-y": `${arcY}px`,
-          "--card-arc-angle": `${arcAngle}deg`,
         } as React.CSSProperties
       }
       onPointerDown={(e) => onCardPointerDown(card, e)}
@@ -229,9 +247,12 @@ export const HangingCard = memo(function HangingCard({
     >
       {/* Zero-React-re-render GPU compositor layer for scroll catenary & drag translation */}
       <div
+        ref={arcLayerRef}
         className="card-arc-layer"
         style={{
-          transform: "translate3d(var(--drag-x, 0px), var(--drag-y, var(--card-arc-y, 66px)), 0)",
+          transform: isDragging
+            ? `translate3d(var(--drag-x, 0px), var(--drag-y, ${arcY}px), 0)`
+            : `translate3d(0px, ${arcY}px, 0)`,
           willChange: isDragging || isScrolling ? "transform" : undefined,
         }}
       >
@@ -260,14 +281,14 @@ export const HangingCard = memo(function HangingCard({
         style={{ transformOrigin: "50% 6px" }}
       >
       <div
+        ref={swayLayerRef}
         className="card-sway-layer relative pt-[16px]"
         style={
           {
-            "--sway-weight": swayWeight,
             transformOrigin: "50% 6px",
             transform: isDragging
               ? "rotate(var(--drag-tilt, 0deg)) scale(var(--drag-scale, 1.025))"
-              : "rotate(calc(var(--rail-sway, 0deg) * var(--sway-weight, 1) + var(--card-arc-angle, 0deg) * 0.25))",
+              : `rotate(calc(var(--rail-sway, 0deg) * ${swayWeight} + ${(arcAngle * 0.25).toFixed(2)}deg))`,
           } as React.CSSProperties
         }
       >

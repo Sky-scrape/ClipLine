@@ -27,6 +27,7 @@ interface RackToolbarProps {
   hasMultipleRacks: boolean;
   dropRackId: string | null;
   clipboardHistoryCount: number;
+  clipboardHistoryRevision?: number;
   clipboardHistory: ClipboardHistoryItem[];
   onToggleHistory: () => void;
   onCloseHistory: () => void;
@@ -64,6 +65,7 @@ export function RackToolbar({
   hasMultipleRacks,
   dropRackId,
   clipboardHistoryCount,
+  clipboardHistoryRevision,
   clipboardHistory,
   onToggleHistory,
   onCloseHistory,
@@ -277,6 +279,7 @@ export function RackToolbar({
           <ClipboardHistoryPopover
             open={overlay.type === "history"}
             count={clipboardHistoryCount}
+            revision={clipboardHistoryRevision}
             items={clipboardHistory}
             onToggle={onToggleHistory}
             onClose={onCloseHistory}

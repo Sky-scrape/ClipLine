@@ -254,7 +254,7 @@ pub fn is_foreground_window(hwnd_val: isize) -> bool {
     let hwnd = hwnd_val as HWND;
     unsafe {
         if hwnd.is_null() || IsWindow(hwnd) == 0 {
-            return true;
+            return false;
         }
         GetForegroundWindow() == hwnd
     }

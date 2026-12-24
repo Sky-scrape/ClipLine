@@ -1,59 +1,45 @@
+use super::media::thumb_filename_for;
 use super::settings::{
     allow_images_asset_scope, base_app_data_dir, data_dir, load_settings, save_settings_file,
 };
-use super::store::{rotate_backup, save_store};
-use super::{SETTINGS_FILENAME, STORE_FILENAME};
-use crate::models::{AppSettings, ImportBackupResult, RackStore, CURRENT_SCHEMA_VERSION};
+use super::store::{flush_pending_saves, invalidate_store_cache, rotate_backup, save_store};
+use super::{safe_filename, SETTINGS_FILENAME, STORE_FILENAME};
+use crate::models::{AppSettings, AppState, ImportBackupResult, RackStore, CURRENT_SCHEMA_VERSION};
+use std::collections::HashSet;
 use std::fs;
-use std::io::{Read, Seek, Write};
+use std::io::{Read, Write};
 use std::path::Path;
-use tauri::AppHandle;
+use std::sync::atomic::Ordering;
+use tauri::{AppHandle, Manager};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-fn zip_add_dir_recursive<W: Write + Seek>(
-    zip: &mut ZipWriter<W>,
-    src_dir: &Path,
-    prefix: &str,
-    options: SimpleFileOptions,
-) -> Result<(), String> {
-    if !src_dir.exists() {
-        return Ok(());
-    }
-    let entries = fs::read_dir(src_dir).map_err(|e| format!("读取目录失败: {e}"))?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        let zip_name = format!("{prefix}/{name}");
-        if path.is_dir() {
-            zip_add_dir_recursive(zip, &path, &zip_name, options)?;
-        } else if path.is_file() {
-            let bytes = fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
-            zip.start_file(&zip_name, options)
-                .map_err(|e| format!("写入压缩包条目失败: {e}"))?;
-            zip.write_all(&bytes)
-                .map_err(|e| format!("写入压缩包内容失败: {e}"))?;
-        }
-    }
-    Ok(())
+fn is_history_temp_name(name: &str) -> bool {
+    name.starts_with("hist_")
 }
 
-pub fn export_backup_zip(app: &AppHandle, dest_zip_path: &Path) -> Result<(), String> {
-    let dir = data_dir(app)?;
-    let base_dir = base_app_data_dir(app)?;
-
+fn export_backup_zip_from_dirs(
+    data_dir: &Path,
+    base_dir: &Path,
+    dest_zip_path: &Path,
+) -> Result<(), String> {
     let file = fs::File::create(dest_zip_path).map_err(|e| format!("创建备份包失败: {e}"))?;
     let mut zip = ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
-    let store_path = dir.join(STORE_FILENAME);
-    if store_path.exists() {
+    let store_path = data_dir.join(STORE_FILENAME);
+    let store_opt = if store_path.exists() {
         let bytes = fs::read(&store_path).map_err(|e| format!("读取数据文件失败: {e}"))?;
+        let parsed: RackStore = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("解析数据文件失败，无法导出备份: {e}"))?;
         zip.start_file(STORE_FILENAME, options)
             .map_err(|e| format!("写入数据文件到备份包失败: {e}"))?;
         zip.write_all(&bytes)
             .map_err(|e| format!("写入数据内容失败: {e}"))?;
-    }
+        Some(parsed)
+    } else {
+        None
+    };
 
     let settings_path = base_dir.join(SETTINGS_FILENAME);
     if settings_path.exists() {
@@ -64,17 +50,97 @@ pub fn export_backup_zip(app: &AppHandle, dest_zip_path: &Path) -> Result<(), St
             .map_err(|e| format!("写入设置内容失败: {e}"))?;
     }
 
-    zip_add_dir_recursive(&mut zip, &dir.join("images"), "images", options)?;
-    zip_add_dir_recursive(&mut zip, &dir.join("files"), "files", options)?;
+    // Only package assets actually referenced by cards in rack_data.json.
+    // Never include images/thumbs/hist_*.jpg or unreferenced temp files.
+    if let Some(store) = store_opt {
+        let img_dir = data_dir.join("images");
+        let t_dir = img_dir.join("thumbs");
+        let f_dir = data_dir.join("files");
+        let mut added = HashSet::new();
+        let mut missing_managed: Vec<String> = Vec::new();
+
+        for card in &store.cards {
+            if let Some(ref img_name) = card.image_file {
+                if let Ok(safe) = safe_filename(img_name) {
+                    if !is_history_temp_name(&safe) {
+                        let orig_src = img_dir.join(&safe);
+                        let orig_entry = format!("images/{safe}");
+                        if orig_src.is_file() && added.insert(orig_entry.clone()) {
+                            let bytes = fs::read(&orig_src)
+                                .map_err(|e| format!("读取图片文件失败: {e}"))?;
+                            zip.start_file(&orig_entry, options)
+                                .map_err(|e| format!("写入图片条目失败: {e}"))?;
+                            zip.write_all(&bytes)
+                                .map_err(|e| format!("写入图片内容失败: {e}"))?;
+                        }
+
+                        let thumb_name = thumb_filename_for(&safe);
+                        if !is_history_temp_name(&thumb_name) {
+                            let thumb_src = t_dir.join(&thumb_name);
+                            let thumb_entry = format!("images/thumbs/{thumb_name}");
+                            if thumb_src.is_file() && added.insert(thumb_entry.clone()) {
+                                let bytes = fs::read(&thumb_src)
+                                    .map_err(|e| format!("读取缩略图文件失败: {e}"))?;
+                                zip.start_file(&thumb_entry, options)
+                                    .map_err(|e| format!("写入缩略图条目失败: {e}"))?;
+                                zip.write_all(&bytes)
+                                    .map_err(|e| format!("写入缩略图内容失败: {e}"))?;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if card.storage_mode.as_deref() == Some("managed") {
+                if let Some(ref fp) = card.file_path {
+                    if let Ok(safe) = safe_filename(fp) {
+                        let src = f_dir.join(&safe);
+                        if src.is_file() {
+                            let entry_name = format!("files/{safe}");
+                            if added.insert(entry_name.clone()) {
+                                let bytes = fs::read(&src)
+                                    .map_err(|e| format!("读取托管文件失败: {e}"))?;
+                                zip.start_file(&entry_name, options)
+                                    .map_err(|e| format!("写入托管文件条目失败: {e}"))?;
+                                zip.write_all(&bytes)
+                                    .map_err(|e| format!("写入托管文件内容失败: {e}"))?;
+                            }
+                        } else {
+                            missing_managed.push(safe);
+                        }
+                    } else {
+                        missing_managed.push(fp.clone());
+                    }
+                }
+            }
+        }
+
+        if !missing_managed.is_empty() {
+            let sample = missing_managed.iter().take(3).cloned().collect::<Vec<_>>().join("、");
+            return Err(format!(
+                "导出备份失败：{} 个托管文件缺失（{}），请检查文件状态后重试",
+                missing_managed.len(),
+                sample
+            ));
+        }
+    }
 
     zip.finish().map_err(|e| format!("完成备份包写入失败: {e}"))?;
     Ok(())
+}
+
+pub fn export_backup_zip(app: &AppHandle, dest_zip_path: &Path) -> Result<(), String> {
+    flush_pending_saves(app)?;
+    let dir = data_dir(app)?;
+    let base_dir = base_app_data_dir(app)?;
+    export_backup_zip_from_dirs(&dir, &base_dir, dest_zip_path)
 }
 
 pub fn import_backup_zip(
     app: &AppHandle,
     src_zip_path: &Path,
 ) -> Result<ImportBackupResult, String> {
+    flush_pending_saves(app)?;
     let file = fs::File::open(src_zip_path).map_err(|e| format!("打开备份包失败: {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("无效的备份包格式: {e}"))?;
 
@@ -127,6 +193,13 @@ pub fn import_backup_zip(
         if !is_managed_asset {
             continue;
         }
+        if enclosed
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(is_history_temp_name)
+        {
+            continue;
+        }
         let out_path = dir.join(&enclosed);
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("创建资源目录失败: {e}"))?;
@@ -139,6 +212,11 @@ pub fn import_backup_zip(
 
     // 4. Save store and settings atomically
     save_store(app, &imported_store)?;
+    if let Some(state) = app.try_state::<AppState>() {
+        state.data_dir_epoch.fetch_add(1, Ordering::SeqCst);
+    }
+    invalidate_store_cache(app);
+    crate::clipboard::invalidate_image_cache();
     let next_settings = match imported_settings {
         Some(mut s) => {
             s.custom_data_dir = current_settings.custom_data_dir;
@@ -316,4 +394,72 @@ pub fn import_rack_zip(app: &AppHandle, src_zip_path: &Path) -> Result<RackStore
     save_store(app, &store)?;
     allow_images_asset_scope(app);
     Ok(store)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::CardItem;
+    use crate::storage::random_suffix_6;
+    use std::env;
+
+    fn make_temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = env::temp_dir().join(format!("clipline_backup_{tag}_{}", random_suffix_6()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn export_backup_excludes_history_temps_and_unreferenced_files() {
+        let data = make_temp_dir("data");
+        let base = make_temp_dir("base");
+        let img_dir = data.join("images");
+        let t_dir = img_dir.join("thumbs");
+        fs::create_dir_all(&t_dir).unwrap();
+
+        let mut store = crate::storage::store::default_store();
+        store.cards.push(CardItem {
+            id: "c1".to_string(),
+            rack_id: "images".to_string(),
+            kind: "image".to_string(),
+            title: "kept".to_string(),
+            content: String::new(),
+            image_file: Some("kept.png".to_string()),
+            file_path: None,
+            file_ext: None,
+            storage_mode: None,
+            url: None,
+            clip_style: None,
+            tilt: None,
+            pinned: None,
+            masked: None,
+            expires_at: None,
+            created_at: 1,
+        });
+        fs::write(data.join(STORE_FILENAME), serde_json::to_vec(&store).unwrap()).unwrap();
+        fs::write(base.join(SETTINGS_FILENAME), b"{}").unwrap();
+        fs::write(img_dir.join("kept.png"), b"kept").unwrap();
+        fs::write(t_dir.join(thumb_filename_for("kept.png")), b"kept-thumb").unwrap();
+        fs::write(t_dir.join("hist_secret_123.jpg"), b"secret").unwrap();
+        fs::write(img_dir.join("orphan_temp.png"), b"orphan").unwrap();
+
+        let zip_path = base.join("out.zip");
+        export_backup_zip_from_dirs(&data, &base, &zip_path).unwrap();
+
+        let file = fs::File::open(&zip_path).unwrap();
+        let mut archive = ZipArchive::new(file).unwrap();
+        let names: Vec<String> = (0..archive.len())
+            .map(|i| archive.by_index(i).unwrap().name().to_string())
+            .collect();
+
+        assert!(names.contains(&"rack_data.json".to_string()));
+        assert!(names.contains(&"settings.json".to_string()));
+        assert!(names.contains(&"images/kept.png".to_string()));
+        assert!(names.contains(&format!("images/thumbs/{}", thumb_filename_for("kept.png"))));
+        assert!(!names.iter().any(|n| n.contains("hist_secret")));
+        assert!(!names.iter().any(|n| n.contains("orphan_temp")));
+
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&base);
+    }
 }

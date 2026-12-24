@@ -40,7 +40,7 @@ pub async fn bootstrap_app(app: AppHandle) -> Result<BootstrapPayload, String> {
         let active_thumb_paths = if active_images.is_empty() {
             HashMap::new()
         } else {
-            storage::resolve_image_thumb_paths(&app, active_images).unwrap_or_default()
+            storage::resolve_existing_image_thumb_paths(&app, active_images).unwrap_or_default()
         };
 
         Ok(BootstrapPayload {
@@ -63,7 +63,7 @@ pub async fn load_store(app: AppHandle) -> Result<RackStore, String> {
 }
 
 #[tauri::command]
-pub async fn save_store(app: AppHandle, store: RackStore) -> Result<(), String> {
+pub async fn save_store(app: AppHandle, store: RackStore) -> Result<u64, String> {
     tauri::async_runtime::spawn_blocking(move || storage::save_store(&app, &store))
         .await
         .map_err(|e| format!("保存数据失败: {e}"))?
@@ -77,8 +77,11 @@ pub async fn patch_active_rack(app: AppHandle, rack_id: String) -> Result<(), St
 }
 
 #[tauri::command]
-pub fn prefetch_image_copy(app: AppHandle, image_file: String) {
-    clipboard::prefetch_image_copy(&app, image_file);
+pub async fn prefetch_image_copy(app: AppHandle, image_file: String) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        clipboard::prefetch_image_copy(&app, image_file);
+    })
+    .await;
 }
 
 #[tauri::command]
@@ -253,7 +256,7 @@ pub async fn resolve_image_thumb_paths(
 #[tauri::command]
 pub async fn delete_image(app: AppHandle, image_file: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        clipboard::invalidate_image_cache(&app, &image_file);
+        clipboard::invalidate_image_cache();
         storage::delete_image(&app, image_file)
     })
     .await
@@ -568,6 +571,16 @@ pub fn get_clipboard_history_meta(app: AppHandle) -> ClipboardHistoryMeta {
 #[tauri::command]
 pub fn get_clipboard_history(app: AppHandle) -> Vec<ClipboardHistoryItem> {
     clipboard::get_clipboard_history(&app)
+}
+
+#[tauri::command]
+pub async fn get_clipboard_history_preview(
+    id: String,
+    hd: bool,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || clipboard::get_history_image_preview(&id, hd))
+        .await
+        .map_err(|e| format!("获取剪贴板图片预览失败: {e}"))
 }
 
 #[tauri::command]

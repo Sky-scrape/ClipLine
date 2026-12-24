@@ -216,6 +216,10 @@ export const devFallback = {
     return settings;
   },
 
+  getClipboardHistoryPreview(_id: string, _hd: boolean): string | null {
+    return null;
+  },
+
   changeDataDir(newDir: string | null): AppSettings {
     const next = { ...devFallback.getSettings(), customDataDir: newDir };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));

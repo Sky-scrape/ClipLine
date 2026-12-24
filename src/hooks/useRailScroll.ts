@@ -9,7 +9,7 @@ interface UseRailScrollOptions {
   activeRackId: string;
   searchQuery: string;
   onReset?: () => void;
-  /** Called synchronously on scroll frames to update card DOM arc CSS variables without React re-render. */
+  /** Called synchronously on scroll frames to update mounted card transforms directly without React re-render or CSS var style recalc. */
   onScrollFrame?: (scrollLeft: number, viewportWidth: number) => void;
 }
 

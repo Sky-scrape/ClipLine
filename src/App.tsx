@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check } from "lucide-react";
+import { Check, ClipboardPaste, Image as ImageIcon, Paperclip } from "lucide-react";
 import type {
   AppSettings,
   CardItem,
@@ -47,7 +47,7 @@ import {
   RAIL_PAD_X,
   sampleRopeAtX,
 } from "./lib/layout";
-import { filterAndRankCards } from "./lib/search";
+import { filterAndRankCards, filterClipboardHistory, parseSearchQuery } from "./lib/search";
 import { hasTemplateVariables } from "./lib/template";
 import { formatShortcutForDisplay, PASTE_SHORTCUT_LABEL } from "./lib/platform";
 import { useAsyncListener } from "./hooks/useAsyncListener";
@@ -108,9 +108,10 @@ export default function App() {
     setHoverPreview(null);
   }, []);
 
-  const { store, setStore, persistStore } = useRackStore({
-    onSaveError: (msg) => showToast(`保存失败：${msg}`),
-  });
+  const { store, setStore, persistStore, insertCardsBatch, saveError, retrySave, flushSave } =
+    useRackStore({
+      onSaveError: (msg) => showToast(`保存失败：${msg}`),
+    });
   const storeRef = useRef<RackStore | null>(store);
   storeRef.current = store;
 
@@ -136,8 +137,19 @@ export default function App() {
     return map;
   }, [store]);
 
+  const isClipSearch = useMemo(
+    () => parseSearchQuery(searchQuery).clipboardOnly,
+    [searchQuery]
+  );
+
+  const matchedClipHistory = useMemo(
+    () => (isClipSearch ? filterClipboardHistory(clipboardHistory, searchQuery) : []),
+    [isClipSearch, clipboardHistory, searchQuery]
+  );
+
   const visibleCards = useMemo(() => {
     if (!store) return [];
+    if (isClipSearch) return [];
     if (searchQuery.trim()) {
       return filterAndRankCards(store.cards, searchQuery, rackNamesById);
     }
@@ -238,6 +250,7 @@ export default function App() {
       setSearchQuery("");
       setSelectedCardId(null);
       clearHoverPreview();
+      void flushSave();
     },
     onExpanded: (fgProc) => {
       if (!fgProc || !storeRef.current) return;
@@ -260,34 +273,54 @@ export default function App() {
     }
   }, [endCardDrag, overlayRef, setOverlay]);
 
+  const cardArcNodesRef = useRef<
+    Map<
+      string,
+      {
+        arcEl: HTMLDivElement;
+        swayEl: HTMLDivElement;
+        absIdx: number;
+        swayWeight: number;
+      }
+    >
+  >(new Map());
+
+  const registerCardMotionNode = useCallback(
+    (
+      cardId: string,
+      absIdx: number,
+      arcEl: HTMLDivElement | null,
+      swayEl: HTMLDivElement | null,
+      swayWeight: number
+    ) => {
+      if (arcEl && swayEl) {
+        cardArcNodesRef.current.set(cardId, { arcEl, swayEl, absIdx, swayWeight });
+      } else {
+        cardArcNodesRef.current.delete(cardId);
+      }
+    },
+    []
+  );
+
   const handleScrollFrame = useCallback((scrollLeft: number, viewportW: number) => {
-    const rail = railElBridgeRef.current;
-    if (!rail) return;
-    const cards = visibleCardsRef.current;
-    if (cards.length === 0) return;
+    const nodes = cardArcNodesRef.current;
+    if (nodes.size === 0) return;
     const { lefts, widths, totalWidth } = cardLayoutRef.current;
     const sw = stageWidthRef.current;
     const vw = viewportW || sw;
     const fitsStage = totalWidth + RAIL_PAD_X * 2 <= vw;
     const originX = fitsStage ? (vw - totalWidth) / 2 : RAIL_PAD_X - scrollLeft;
+    const draggingId = draggingCardIdRef.current;
 
-    const indexById = new Map<string, number>();
-    for (let i = 0; i < cards.length; i++) {
-      indexById.set(cards[i].id, i);
-    }
-
-    const cardEls = rail.querySelectorAll<HTMLElement>("[data-card-id]");
-    for (let k = 0; k < cardEls.length; k++) {
-      const el = cardEls[k];
-      const id = el.dataset.cardId;
-      if (!id || id === draggingCardIdRef.current) continue;
-      const idx = indexById.get(id);
-      if (idx === undefined) continue;
+    nodes.forEach((entry, id) => {
+      if (id === draggingId) return;
+      const idx = entry.absIdx;
+      if (idx < 0 || idx >= lefts.length) return;
       const centerX = originX + lefts[idx] + widths[idx] / 2;
       const { y, angle } = sampleRopeAtX(centerX, sw);
-      el.style.setProperty("--card-arc-y", `${(y - 6).toFixed(1)}px`);
-      el.style.setProperty("--card-arc-angle", `${angle.toFixed(2)}deg`);
-    }
+      entry.arcEl.style.transform = `translate3d(0px, ${(y - 6).toFixed(1)}px, 0)`;
+      entry.swayEl.style.transform = `rotate(calc(var(--rail-sway, 0deg) * ${entry.swayWeight} + ${(angle * 0.25).toFixed(2)}deg))`;
+    });
   }, []);
 
   const { railRef, railScrollLeft, scrollEdges, railWidth, isScrolling, handleRailScroll } = useRailScroll({
@@ -335,12 +368,31 @@ export default function App() {
     return () => window.removeEventListener("contextmenu", onGlobalContextMenu);
   }, []);
 
+  // Flush any pending debounced store save before window closes / page hides
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      void flushSave();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        void flushSave();
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [flushSave]);
+
   const selectRack = useCallback(
     (rackId: string) => {
       const current = storeRef.current;
-      if (!current || current.activeRackId === rackId) return;
+      // Always exit search & clear selection even when clicking the already-active rack
       setSearchQuery("");
       setSelectedCardId(null);
+      if (!current || current.activeRackId === rackId) return;
       setStore({ ...current, activeRackId: rackId });
       void patchActiveRack(rackId);
     },
@@ -428,9 +480,9 @@ export default function App() {
     []
   );
 
-  // On-demand fetch of clipboard history items only while the history popover is open
+  // On-demand fetch of clipboard history items while the history popover is open or `@clip` search is active
   useEffect(() => {
-    if (overlay.type !== "history") return;
+    if (overlay.type !== "history" && !(expanded && isClipSearch)) return;
     let cancelled = false;
     void getClipboardHistory().then((items) => {
       if (!cancelled) setClipboardHistory(items);
@@ -438,7 +490,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [overlay.type, clipboardHistoryMeta.revision]);
+  }, [overlay.type, expanded, isClipSearch, clipboardHistoryMeta.revision]);
 
   useAsyncListener(
     () =>
@@ -491,42 +543,7 @@ export default function App() {
     return () => mq.removeEventListener("change", onChange);
   }, [settings.theme]);
 
-  // Check file/folder path existence for visible cards only, with a 15s TTL cache
-  useEffect(() => {
-    if (!expanded || visibleCards.length === 0) return;
-    const now = Date.now();
-    const PATH_TTL_MS = 15_000;
-    const stalePaths: string[] = [];
-    const cachedSnapshot: Record<string, boolean> = {};
-    let hasCached = false;
-
-    for (const c of visibleCards) {
-      if ((c.kind !== "file" && c.kind !== "folder") || !c.filePath) continue;
-      const hit = pathCheckCacheRef.current.get(c.filePath);
-      if (hit && now - hit.checkedAt < PATH_TTL_MS) {
-        cachedSnapshot[c.filePath] = hit.exists;
-        hasCached = true;
-      } else if (!stalePaths.includes(c.filePath)) {
-        stalePaths.push(c.filePath);
-      }
-    }
-    if (hasCached) {
-      setPathExistsMap((prev) => ({ ...prev, ...cachedSnapshot }));
-    }
-    if (stalePaths.length === 0) return;
-    let cancelled = false;
-    void checkPathsExist(stalePaths).then((res) => {
-      if (cancelled) return;
-      const ts = Date.now();
-      for (const [p, exists] of Object.entries(res)) {
-        pathCheckCacheRef.current.set(p, { exists, checkedAt: ts });
-      }
-      setPathExistsMap((prev) => ({ ...prev, ...res }));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [expanded, visibleCards]);
+  // Path existence checking is performed below `virtualWindow` so only visible cards are checked.
 
   useEffect(() => {
     setSelectedCardId(null);
@@ -553,6 +570,8 @@ export default function App() {
   useEffect(() => {
     if (!expanded) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      // Ignore IME composition events so typing CJK never triggers shortcuts
+      if (e.isComposing || e.keyCode === 229) return;
       const target = e.target as HTMLElement | null;
       const isTyping =
         target?.tagName === "INPUT" ||
@@ -585,6 +604,7 @@ export default function App() {
       if (ov === "settings" || ov === "confirm-delete-rack") return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && !isTyping && ov !== "editor") {
+        if (e.repeat) return;
         e.preventDefault();
         void actions.handleHangFromClipboard();
         return;
@@ -598,6 +618,7 @@ export default function App() {
       }
 
       if ((e.altKey || e.ctrlKey || e.metaKey) && ov === "none" && /^[1-9]$/.test(e.key)) {
+        if (e.repeat) return;
         const quickCard = visibleCardsRef.current[Number(e.key) - 1];
         if (quickCard) {
           e.preventDefault();
@@ -654,6 +675,7 @@ export default function App() {
           return;
         }
         if (e.key === "Enter" && selectedCardId) {
+          if (e.repeat) return;
           const targetCard = list.find((c) => c.id === selectedCardId);
           if (targetCard) {
             e.preventDefault();
@@ -689,6 +711,8 @@ export default function App() {
     async (rawPaths: string[]) => {
       const paths = [...new Set(rawPaths)];
       if (paths.length === 0) return;
+      // Capture target rack at drop time before any async work
+      const targetRackId = activeRackIdRef.current;
       try {
         const imported = await importDroppedPaths(paths);
         if (imported.length === 0) {
@@ -702,7 +726,7 @@ export default function App() {
           }
           return {
             id: makeId("card"),
-            rackId: activeRackIdRef.current,
+            rackId: targetRackId,
             kind: item.kind,
             title: item.name,
             content: "",
@@ -719,13 +743,7 @@ export default function App() {
         if (Object.keys(newThumbUrls).length > 0) {
           setImageCache((prev) => ({ ...prev, ...newThumbUrls }));
         }
-        persistStore((prev) => {
-          let cards = prev.cards;
-          for (const c of newCards) {
-            cards = insertCardIntoRack(cards, c);
-          }
-          return { ...prev, cards };
-        });
+        insertCardsBatch(targetRackId, newCards);
         showToast(
           newCards.length === 1
             ? `已挂入「${newCards[0].title}」`
@@ -735,7 +753,7 @@ export default function App() {
         showToast(err instanceof Error ? err.message : "拖入挂起失败");
       }
     },
-    [persistStore, showToast]
+    [insertCardsBatch, showToast]
   );
 
   // Tauri v2 native drag & drop listener
@@ -814,25 +832,25 @@ export default function App() {
         (card.content.length > 60 || hasTemplateVariables(card.content));
       if (!isImageCard && !isLongText) return;
 
-      if (isImageCard && card.imageFile) {
-        const file = card.imageFile;
-        // Pre-decode RGBA in Rust LRU cache on hover so clicking copies in <2ms
-        prefetchImageCopy(file);
-        if (!originalImageCache[file]) {
-          void resolveImageOriginalUrls([file]).then((urls) => {
-            if (urls[file]) {
-              setOriginalImageCache((prev) => ({ ...prev, ...urls }));
-            }
-          });
-        }
-      }
-
       const marginX = isImageCard ? 250 : 150;
       const anchorX = Math.max(marginX, Math.min(window.innerWidth - marginX, rect.left + rect.width / 2));
       const anchorY = rect.bottom + 8;
 
       hoverPreviewTimerRef.current = window.setTimeout(() => {
+        hoverPreviewTimerRef.current = null;
         if (isDraggingCardRef.current || overlayRef.current.type !== "none") return;
+        if (isImageCard && card.imageFile) {
+          const file = card.imageFile;
+          // Pre-decode RGBA in Rust LRU cache only after hover intent delay
+          prefetchImageCopy(file);
+          if (!originalImageCache[file]) {
+            void resolveImageOriginalUrls([file]).then((urls) => {
+              if (urls[file]) {
+                setOriginalImageCache((prev) => ({ ...prev, ...urls }));
+              }
+            });
+          }
+        }
         setHoverPreview({ card, x: anchorX, y: anchorY });
       }, isImageCard ? 320 : 450);
     },
@@ -934,6 +952,48 @@ export default function App() {
     railWidth,
     stageWidth,
   ]);
+
+  // Check file/folder path existence for visible virtual window (+ small overscan) only, with O(N) Set dedup and 15s TTL cache
+  useEffect(() => {
+    if (!expanded || visibleCards.length === 0 || virtualWindow.endIdx < virtualWindow.startIdx) return;
+    const now = Date.now();
+    const PATH_TTL_MS = 15_000;
+    const overscan = 4;
+    const lo = Math.max(0, virtualWindow.startIdx - overscan);
+    const hi = Math.min(visibleCards.length - 1, virtualWindow.endIdx + overscan);
+    const stalePathSet = new Set<string>();
+    const cachedSnapshot: Record<string, boolean> = {};
+    let hasCached = false;
+
+    for (let i = lo; i <= hi; i++) {
+      const c = visibleCards[i];
+      if ((c.kind !== "file" && c.kind !== "folder") || !c.filePath) continue;
+      const hit = pathCheckCacheRef.current.get(c.filePath);
+      if (hit && now - hit.checkedAt < PATH_TTL_MS) {
+        cachedSnapshot[c.filePath] = hit.exists;
+        hasCached = true;
+      } else {
+        stalePathSet.add(c.filePath);
+      }
+    }
+    if (hasCached) {
+      setPathExistsMap((prev) => ({ ...prev, ...cachedSnapshot }));
+    }
+    if (stalePathSet.size === 0) return;
+    const stalePaths = Array.from(stalePathSet);
+    let cancelled = false;
+    void checkPathsExist(stalePaths).then((res) => {
+      if (cancelled) return;
+      const ts = Date.now();
+      for (const [p, exists] of Object.entries(res)) {
+        pathCheckCacheRef.current.set(p, { exists, checkedAt: ts });
+      }
+      setPathExistsMap((prev) => ({ ...prev, ...res }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [expanded, visibleCards, virtualWindow.startIdx, virtualWindow.endIdx]);
 
   const handleBackdropClick = (e: React.MouseEvent) => {
     if (
@@ -1094,6 +1154,12 @@ export default function App() {
                 }
               }}
               onSearchSubmit={() => {
+                if (isClipSearch) {
+                  if (matchedClipHistory[0]) {
+                    void actions.handleCopyHistoryItem(matchedClipHistory[0]);
+                  }
+                  return;
+                }
                 if (visibleCards[0]) {
                   void actions.handleActivateCard(visibleCards[0]);
                 } else if (searchQuery.trim()) {
@@ -1121,6 +1187,7 @@ export default function App() {
               hasMultipleRacks={hasMultipleRacks}
               dropRackId={dropRackId}
               clipboardHistoryCount={clipboardHistoryMeta.count}
+              clipboardHistoryRevision={clipboardHistoryMeta.revision}
               clipboardHistory={clipboardHistory}
               onToggleHistory={() =>
                 setOverlay((prev) => (prev.type === "history" ? NO_OVERLAY : { type: "history" }))
@@ -1155,7 +1222,81 @@ export default function App() {
                       : ""
               }`}
             >
-              {visibleCards.length > 0 ? (
+              {isClipSearch ? (
+                <div className="w-full pt-[72px] flex justify-center pointer-events-none px-6">
+                  <div className="pointer-events-auto floating-toolbar w-full max-w-[680px] rounded-[13px] border border-hairline overflow-hidden shadow-[0_14px_34px_-12px_rgba(24,22,18,0.28)]">
+                    <div className="px-3.5 py-2 border-b border-hairline flex items-center justify-between text-[11.5px] text-ink-secondary">
+                      <span className="font-medium text-ink">
+                        剪贴板历史搜索 · 匹配 {matchedClipHistory.length} 条
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        className="text-ink-muted hover:text-ink hover:underline underline-offset-4"
+                      >
+                        退出 @clip
+                      </button>
+                    </div>
+                    <div className="max-h-[210px] overflow-y-auto modal-scroll p-1.5 space-y-1">
+                      {matchedClipHistory.length === 0 ? (
+                        <div className="py-6 text-center text-[11.5px] text-ink-muted">
+                          未找到匹配的剪贴板记录
+                        </div>
+                      ) : (
+                        matchedClipHistory.map((item, idx) => (
+                          <div
+                            key={item.id}
+                            onClick={() => void actions.handleCopyHistoryItem(item)}
+                            className="group/cliprow flex items-center gap-2.5 px-2.5 py-1.5 rounded-[8px] hover:bg-hover-tint cursor-pointer transition-colors"
+                          >
+                            {item.kind === "image" ? (
+                              <span className="w-7 h-7 rounded-[5px] bg-surface-subtle flex items-center justify-center text-ink-muted shrink-0">
+                                <ImageIcon className="w-3.5 h-3.5" />
+                              </span>
+                            ) : (
+                              <span className="w-7 h-7 rounded-[5px] bg-surface-subtle flex items-center justify-center text-[10px] font-mono text-ink-muted shrink-0">
+                                Aa
+                              </span>
+                            )}
+                            <span className="flex-1 text-[12px] text-ink truncate">
+                              {item.preview || (item.kind === "image" ? "剪贴板图片" : "")}
+                            </span>
+                            {idx === 0 && (
+                              <span className="text-[10px] font-mono text-ink-muted px-1.5 py-0.5 rounded-[4px] border border-hairline shrink-0">
+                                Enter
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              title="复制并直接粘贴"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void actions.handleCopyHistoryItem(item);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] text-[11px] text-ink-secondary hover:text-accent hover:bg-paper shrink-0 transition-colors"
+                            >
+                              <ClipboardPaste className="w-3 h-3" />
+                              <span>复制</span>
+                            </button>
+                            <button
+                              type="button"
+                              title="固定为卡片"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void actions.handlePromoteHistoryItem(item);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] text-[11px] text-ink-secondary hover:text-accent hover:bg-paper shrink-0 transition-colors"
+                            >
+                              <Paperclip className="w-3 h-3" />
+                              <span>挂起</span>
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : visibleCards.length > 0 ? (
                 <motion.div
                   key={searchQuery.trim() ? "__search__" : activeRackId}
                   initial={{ opacity: 0, y: -3 }}
@@ -1207,6 +1348,8 @@ export default function App() {
                                     isScrolling={isScrolling}
                                     arcY={metric.arcY}
                                     arcAngle={metric.arcAngle}
+                                    absIdx={absIdx}
+                                    onRegisterMotionNode={registerCardMotionNode}
                                     quickIndex={isSearching && absIdx < 9 ? absIdx + 1 : undefined}
                                     dragEnabled={dragEnabled}
                                     onCopy={handleCopyCard}
@@ -1292,6 +1435,30 @@ export default function App() {
                   className="pointer-events-none absolute top-[84px] left-1/2 -translate-x-1/2 z-40 rounded-full bg-accent text-ink-inverse px-4 py-1.5 text-[12px] font-medium shadow-[0_8px_22px_rgba(44,74,99,0.35)]"
                 >
                   松开即可挂上挂绳
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <AnimatePresence>
+              {saveError && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                  transition={{ duration: 0.14, ease: "easeOut" }}
+                  role="alert"
+                  className="pointer-events-auto fixed top-[276px] left-1/2 -translate-x-1/2 z-[80] inline-flex items-center gap-2 rounded-full border border-danger/35 bg-paper text-ink px-3.5 py-1.5 text-[11.5px] shadow-[0_10px_26px_-6px_rgba(24,22,18,0.28)]"
+                >
+                  <span className="text-danger font-medium truncate max-w-[280px]">
+                    保存失败：{saveError}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void retrySave()}
+                    className="px-2 py-0.5 rounded-full bg-danger text-ink-inverse text-[10.5px] font-medium hover:opacity-90 transition-opacity shrink-0"
+                  >
+                    重试
+                  </button>
                 </motion.div>
               )}
             </AnimatePresence>

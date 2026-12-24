@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::mpsc::SyncSender;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Mutex, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
@@ -244,20 +245,13 @@ pub struct ClipboardHistoryEntry {
     pub png_bytes: Option<Vec<u8>>,
     /// Lazily generated JPEG preview file path under thumbs/ (served via zero-copy asset://).
     pub thumb_path: Option<String>,
-    /// Fallback data URL when thumbs_dir is unavailable.
+    /// Fallback data URL when thumbs_dir is unavailable (kept for struct compatibility).
+    #[allow(dead_code)]
     pub preview_data_url: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub created_at: u64,
     pub content_hash: u64,
-}
-
-#[derive(Debug, Clone)]
-pub struct DecodedImageEntry {
-    pub image_file: String,
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Arc<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -298,15 +292,24 @@ pub struct AppState {
     pub clipboard_history_rev: AtomicU64,
     pub settings_cache: Mutex<Option<AppSettings>>,
     pub store_cache: RwLock<Option<RackStore>>,
-    pub store_save_tx: Mutex<Option<SyncSender<RackStore>>>,
+    pub store_save_lock: Mutex<()>,
+    pub store_save_version: AtomicU64,
+    pub store_committed_version: AtomicU64,
+    pub store_save_in_flight: AtomicUsize,
+    pub store_dirty: AtomicBool,
+    pub data_dir_epoch: AtomicU64,
+    pub session_started_at_ms: u64,
     pub clipboard_signal_tx: Mutex<Option<SyncSender<()>>>,
-    pub image_rgba_cache: Mutex<VecDeque<DecodedImageEntry>>,
     pub last_self_save_ms: AtomicU64,
     pub last_backup_ms: AtomicU64,
 }
 
 impl AppState {
     pub fn new(shortcut: &str) -> Self {
+        let session_started_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
         Self {
             prev_foreground_hwnd: Mutex::new(None),
             shortcut_status: Mutex::new(ShortcutStatus {
@@ -322,9 +325,14 @@ impl AppState {
             clipboard_history_rev: AtomicU64::new(0),
             settings_cache: Mutex::new(None),
             store_cache: RwLock::new(None),
-            store_save_tx: Mutex::new(None),
+            store_save_lock: Mutex::new(()),
+            store_save_version: AtomicU64::new(0),
+            store_committed_version: AtomicU64::new(0),
+            store_save_in_flight: AtomicUsize::new(0),
+            store_dirty: AtomicBool::new(false),
+            data_dir_epoch: AtomicU64::new(0),
+            session_started_at_ms,
             clipboard_signal_tx: Mutex::new(None),
-            image_rgba_cache: Mutex::new(VecDeque::with_capacity(8)),
             last_self_save_ms: AtomicU64::new(0),
             last_backup_ms: AtomicU64::new(0),
         }

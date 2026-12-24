@@ -1,12 +1,31 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { History, Paperclip, Trash2, X } from "lucide-react";
+import { History, Image as ImageIcon, Paperclip, Trash2, X } from "lucide-react";
 import type { ClipboardHistoryItem } from "../types";
+import { getClipboardHistoryPreview } from "../lib/bridge";
+
+const MAX_PREVIEW_CACHE = 40;
+
+function setBoundedCache(
+  cache: Map<string, string>,
+  key: string,
+  value: string,
+  limit = MAX_PREVIEW_CACHE
+) {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
 
 interface ClipboardHistoryPopoverProps {
   open: boolean;
   count: number;
+  revision?: number;
   items: ClipboardHistoryItem[];
   onToggle: () => void;
   onClose: () => void;
@@ -19,6 +38,7 @@ interface ClipboardHistoryPopoverProps {
 export function ClipboardHistoryPopover({
   open,
   count,
+  revision = 0,
   items,
   onToggle,
   onClose,
@@ -29,7 +49,17 @@ export function ClipboardHistoryPopover({
 }: ClipboardHistoryPopoverProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const leaveCloseTimerRef = useRef<number | null>(null);
+  const hoverHdTimerRef = useRef<number | null>(null);
+  const thumbCacheRef = useRef<Map<string, string>>(new Map());
+  const hdCacheRef = useRef<Map<string, string>>(new Map());
+  const inflightThumbRef = useRef<Set<string>>(new Set());
+  const inflightHdRef = useRef<Set<string>>(new Set());
+  const sessionRef = useRef(0);
+  const hoveredIdRef = useRef<string | null>(null);
+
+  const [thumbUrls, setThumbUrls] = useState<Record<string, string>>({});
   const [hoveredImageUrl, setHoveredImageUrl] = useState<string | null>(null);
   const [previewBox, setPreviewBox] = useState<{
     top: number;
@@ -38,6 +68,68 @@ export function ClipboardHistoryPopover({
     maxWidth: number;
     maxHeight: number;
   } | null>(null);
+
+  const clearHoverHdTimer = useCallback(() => {
+    if (hoverHdTimerRef.current) {
+      window.clearTimeout(hoverHdTimerRef.current);
+      hoverHdTimerRef.current = null;
+    }
+  }, []);
+
+  const resetPreviewCaches = useCallback(() => {
+    sessionRef.current += 1;
+    clearHoverHdTimer();
+    hoveredIdRef.current = null;
+    thumbCacheRef.current.clear();
+    hdCacheRef.current.clear();
+    inflightThumbRef.current.clear();
+    inflightHdRef.current.clear();
+    setThumbUrls({});
+    setHoveredImageUrl(null);
+  }, [clearHoverHdTimer]);
+
+  const loadThumbPreview = useCallback((id: string) => {
+    if (thumbCacheRef.current.has(id) || inflightThumbRef.current.has(id)) return;
+    const session = sessionRef.current;
+    inflightThumbRef.current.add(id);
+    void getClipboardHistoryPreview(id, false)
+      .then((dataUrl) => {
+        inflightThumbRef.current.delete(id);
+        if (!dataUrl || session !== sessionRef.current) return;
+        setBoundedCache(thumbCacheRef.current, id, dataUrl);
+        setThumbUrls((prev) => (prev[id] === dataUrl ? prev : { ...prev, [id]: dataUrl }));
+      })
+      .catch(() => {
+        inflightThumbRef.current.delete(id);
+      });
+  }, []);
+
+  const loadHdPreview = useCallback((id: string) => {
+    const cachedHd = hdCacheRef.current.get(id);
+    if (cachedHd) {
+      if (hoveredIdRef.current === id) setHoveredImageUrl(cachedHd);
+      return;
+    }
+    const cachedThumb = thumbCacheRef.current.get(id);
+    if (cachedThumb && hoveredIdRef.current === id) {
+      setHoveredImageUrl(cachedThumb);
+    }
+    if (inflightHdRef.current.has(id)) return;
+    const session = sessionRef.current;
+    inflightHdRef.current.add(id);
+    void getClipboardHistoryPreview(id, true)
+      .then((dataUrl) => {
+        inflightHdRef.current.delete(id);
+        if (!dataUrl || session !== sessionRef.current) return;
+        setBoundedCache(hdCacheRef.current, id, dataUrl);
+        if (hoveredIdRef.current === id) {
+          setHoveredImageUrl(dataUrl);
+        }
+      })
+      .catch(() => {
+        inflightHdRef.current.delete(id);
+      });
+  }, []);
 
   const updatePreviewPosition = () => {
     const el = popoverRef.current;
@@ -70,7 +162,7 @@ export function ClipboardHistoryPopover({
   useEffect(() => {
     if (!open) {
       clearLeaveCloseTimer();
-      setHoveredImageUrl(null);
+      resetPreviewCaches();
       return;
     }
     const onPointerDown = (e: PointerEvent) => {
@@ -84,7 +176,47 @@ export function ClipboardHistoryPopover({
       clearLeaveCloseTimer();
       window.removeEventListener("pointerdown", onPointerDown, true);
     };
-  }, [open, onClose]);
+  }, [open, onClose, resetPreviewCaches]);
+
+  // Clear bounded in-memory caches whenever history refreshes
+  useEffect(() => {
+    if (open) {
+      resetPreviewCaches();
+    }
+  }, [open, revision, resetPreviewCaches]);
+
+  // Lazily fetch ~96px in-memory thumbnails only for visible image rows
+  useEffect(() => {
+    if (!open || items.length === 0) return;
+    const root = listRef.current;
+    if (!root) return;
+    const imageRows = root.querySelectorAll<HTMLElement>("[data-hist-img-id]");
+    if (imageRows.length === 0) return;
+
+    if (typeof IntersectionObserver === "undefined") {
+      imageRows.forEach((el) => {
+        const id = el.dataset.histImgId;
+        if (id) loadThumbPreview(id);
+      });
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const id = (entry.target as HTMLElement).dataset.histImgId;
+          if (id) {
+            loadThumbPreview(id);
+            observer.unobserve(entry.target);
+          }
+        }
+      },
+      { root, rootMargin: "40px 0px" }
+    );
+    imageRows.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [open, items, revision, loadThumbPreview]);
 
   return (
     <div
@@ -130,7 +262,11 @@ export function ClipboardHistoryPopover({
               e.preventDefault();
               e.stopPropagation();
             }}
-            onMouseLeave={() => setHoveredImageUrl(null)}
+            onMouseLeave={() => {
+              clearHoverHdTimer();
+              hoveredIdRef.current = null;
+              setHoveredImageUrl(null);
+            }}
             className="absolute right-0 top-full pt-2 z-[65]"
           >
             <div
@@ -150,32 +286,56 @@ export function ClipboardHistoryPopover({
                 </button>
               )}
             </div>
-            <div className="p-1.5 overflow-y-auto space-y-1 no-scrollbar max-h-[220px]">
+            <div ref={listRef} className="p-1.5 overflow-y-auto space-y-1 no-scrollbar max-h-[220px]">
               {items.length === 0 ? (
                 <div className="py-6 text-center text-[11px] text-ink-muted">
                   暂无临时剪贴板记录
                 </div>
               ) : (
-                items.map((item) => (
+                items.map((item) => {
+                  const thumbUrl =
+                    item.kind === "image" ? (thumbUrls[item.id] ?? item.imageDataUrl) : undefined;
+                  return (
                   <div
                     key={item.id}
+                    data-hist-img-id={item.kind === "image" ? item.id : undefined}
                     className="group/hist flex items-center gap-2 px-2 py-1.5 rounded-[7px] hover:bg-hover-tint transition-colors cursor-pointer"
                     onClick={() => onCopyItem(item)}
                     onMouseEnter={() => {
-                      if (item.kind === "image" && item.imageDataUrl) {
+                      clearHoverHdTimer();
+                      if (item.kind === "image") {
+                        hoveredIdRef.current = item.id;
                         updatePreviewPosition();
-                        setHoveredImageUrl(item.imageDataUrl);
+                        const existingHd = hdCacheRef.current.get(item.id);
+                        if (existingHd) {
+                          setHoveredImageUrl(existingHd);
+                        } else if (thumbUrl) {
+                          setHoveredImageUrl(thumbUrl);
+                        }
+                        hoverHdTimerRef.current = window.setTimeout(() => {
+                          hoverHdTimerRef.current = null;
+                          if (hoveredIdRef.current === item.id) {
+                            loadHdPreview(item.id);
+                          }
+                        }, 160);
                       } else {
+                        hoveredIdRef.current = null;
                         setHoveredImageUrl(null);
                       }
                     }}
                   >
-                    {item.kind === "image" && item.imageDataUrl ? (
-                      <img
-                        src={item.imageDataUrl}
-                        alt="剪贴板图片"
-                        className="w-7 h-7 rounded-[4px] object-cover border border-hairline shrink-0"
-                      />
+                    {item.kind === "image" ? (
+                      thumbUrl ? (
+                        <img
+                          src={thumbUrl}
+                          alt="剪贴板图片"
+                          className="w-7 h-7 rounded-[4px] object-cover border border-hairline shrink-0"
+                        />
+                      ) : (
+                        <span className="w-7 h-7 rounded-[4px] bg-surface-subtle flex items-center justify-center text-ink-muted shrink-0">
+                          <ImageIcon className="w-3.5 h-3.5" />
+                        </span>
+                      )
                     ) : (
                       <span className="w-7 h-7 rounded-[4px] bg-surface-subtle flex items-center justify-center text-[10px] font-mono text-ink-muted shrink-0">
                         Aa
@@ -205,7 +365,8 @@ export function ClipboardHistoryPopover({
                       <X className="w-3 h-3" />
                     </button>
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
 

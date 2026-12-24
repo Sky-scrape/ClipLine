@@ -237,13 +237,12 @@ export function useCardDrag({
           suppressClickRef.current = false;
         }, 1200);
 
-        // Released over another rope's tab: hand the card over instead of reordering this rope.
-        if (commitDrop && session.dropRackId) {
-          onDropOnRack?.(session.cardId, session.dropRackId);
-        } else {
-          const didMove = session.targetIdx !== session.fromIdx;
-
-          if (didMove) {
+        // ONLY a valid pointerup may commit a cross-rack move or same-rack reorder.
+        // Cancels (Escape, pointercancel, window blur) restore the original order with zero saves.
+        if (commitDrop) {
+          if (session.dropRackId) {
+            onDropOnRack?.(session.cardId, session.dropRackId);
+          } else if (session.targetIdx !== session.fromIdx) {
             const { draggedSlotDelta } = computePreviewShifts(
               visibleCardsRef.current,
               session.widths,
@@ -278,6 +277,8 @@ export function useCardDrag({
               suppressLayoutTimerRef.current = null;
             }, 90);
           }
+        } else {
+          setSettleState(null);
         }
       }
 
@@ -287,6 +288,10 @@ export function useCardDrag({
     },
     [cardGap, onCommitMove, onDropOnRack, visibleCardsRef]
   );
+
+  const cancelCardDrag = useCallback(() => {
+    endCardDrag(false);
+  }, [endCardDrag]);
 
   useEffect(() => {
     // A fresh press starts a new gesture: the stale post-drag click can no longer arrive.
@@ -513,25 +518,36 @@ export function useCardDrag({
         endCardDrag(upEvent.type === "pointerup");
       };
 
+      const onKeyDown = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key === "Escape") {
+          keyEvent.preventDefault();
+          keyEvent.stopPropagation();
+          cancelCardDrag();
+        }
+      };
+
       const onWindowBlur = () => {
-        endCardDrag();
+        cancelCardDrag();
       };
 
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUpOrCancel);
       window.addEventListener("pointercancel", onPointerUpOrCancel);
+      window.addEventListener("keydown", onKeyDown, true);
       window.addEventListener("blur", onWindowBlur);
 
       dragCleanupRef.current = () => {
         window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("pointerup", onPointerUpOrCancel);
         window.removeEventListener("pointercancel", onPointerUpOrCancel);
+        window.removeEventListener("keydown", onKeyDown, true);
         window.removeEventListener("blur", onWindowBlur);
       };
     },
     [
       activeRackIdRef,
       canDragSingleCard,
+      cancelCardDrag,
       cardGap,
       cardWidth,
       dragThresholdPx,
@@ -560,6 +576,7 @@ export function useCardDrag({
     isCardHeld,
     handleCardPointerDown,
     endCardDrag,
+    cancelCardDrag,
     shouldSuppressClick,
   };
 }

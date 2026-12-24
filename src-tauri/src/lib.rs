@@ -221,6 +221,7 @@ pub fn run() {
             commands::import_rack_zip,
             commands::get_clipboard_history_meta,
             commands::get_clipboard_history,
+            commands::get_clipboard_history_preview,
             commands::clear_clipboard_history,
             commands::delete_clipboard_history_item,
             commands::copy_clipboard_history_item,
@@ -228,6 +229,14 @@ pub fn run() {
             commands::fetch_link_metadata,
             commands::check_for_updates,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| {
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                let _ = storage::flush_pending_saves(app_handle);
+            }
+        });
 }

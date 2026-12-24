@@ -13,6 +13,7 @@ use tauri::AppHandle;
 
 const THUMB_MAX_WIDTH: u32 = 720;
 const THUMB_JPEG_QUALITY: u8 = 92;
+const DIRECT_LOOKUP_THRESHOLD: usize = 32;
 
 pub(crate) fn thumb_filename_for(safe_name: &str) -> String {
     format!("{safe_name}.w{THUMB_MAX_WIDTH}.jpg")
@@ -133,16 +134,25 @@ fn worker_count(item_count: usize) -> usize {
     cores.min(item_count.max(1))
 }
 
-pub fn resolve_image_thumb_paths(
-    app: &AppHandle,
-    image_files: Vec<String>,
-) -> Result<HashMap<String, String>, String> {
-    let img_dir = images_dir(app)?;
-    let t_dir = thumbs_dir(app)?;
+fn resolve_existing_thumbs_in_dir(
+    t_dir: &Path,
+    image_files: &[String],
+) -> HashMap<String, String> {
     let mut result = HashMap::with_capacity(image_files.len());
+    if image_files.len() <= DIRECT_LOOKUP_THRESHOLD {
+        for raw_name in image_files {
+            let Ok(safe_name) = safe_filename(raw_name) else {
+                continue;
+            };
+            let thumb_path = t_dir.join(thumb_filename_for(&safe_name));
+            if thumb_path.is_file() {
+                result.insert(raw_name.clone(), thumb_path.to_string_lossy().to_string());
+            }
+        }
+        return result;
+    }
 
-    // Single directory scan replaces O(N) exists() + header decodes on every startup/reload.
-    let existing_thumbs: HashSet<String> = fs::read_dir(&t_dir)
+    let existing_thumbs: HashSet<String> = fs::read_dir(t_dir)
         .ok()
         .map(|rd| {
             rd.flatten()
@@ -151,19 +161,54 @@ pub fn resolve_image_thumb_paths(
         })
         .unwrap_or_default();
 
+    for raw_name in image_files {
+        let Ok(safe_name) = safe_filename(raw_name) else {
+            continue;
+        };
+        let thumb_name = thumb_filename_for(&safe_name);
+        if existing_thumbs.contains(&thumb_name) {
+            result.insert(
+                raw_name.clone(),
+                t_dir.join(&thumb_name).to_string_lossy().to_string(),
+            );
+        }
+    }
+    result
+}
+
+/// Fast startup lookup: returns ONLY already-existing thumbnail paths without
+/// scanning the whole directory for small batches and without encoding missing thumbs.
+pub fn resolve_existing_image_thumb_paths(
+    app: &AppHandle,
+    image_files: Vec<String>,
+) -> Result<HashMap<String, String>, String> {
+    if image_files.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let t_dir = thumbs_dir(app)?;
+    Ok(resolve_existing_thumbs_in_dir(&t_dir, &image_files))
+}
+
+pub fn resolve_image_thumb_paths(
+    app: &AppHandle,
+    image_files: Vec<String>,
+) -> Result<HashMap<String, String>, String> {
+    let img_dir = images_dir(app)?;
+    let t_dir = thumbs_dir(app)?;
+    let mut result = resolve_existing_thumbs_in_dir(&t_dir, &image_files);
+
     let mut missing: Vec<(String, PathBuf, PathBuf)> = Vec::new();
     for raw_name in image_files {
+        if result.contains_key(&raw_name) {
+            continue;
+        }
         let Ok(safe_name) = safe_filename(&raw_name) else {
             continue;
         };
         let thumb_name = thumb_filename_for(&safe_name);
         let thumb_path = t_dir.join(&thumb_name);
-        if existing_thumbs.contains(&thumb_name) {
-            result.insert(raw_name, thumb_path.to_string_lossy().to_string());
-        } else {
-            let orig_path = img_dir.join(&safe_name);
-            missing.push((raw_name, orig_path, thumb_path));
-        }
+        let orig_path = img_dir.join(&safe_name);
+        missing.push((raw_name, orig_path, thumb_path));
     }
 
     if missing.is_empty() {
@@ -221,12 +266,25 @@ pub fn resolve_image_thumb_paths(
     Ok(result)
 }
 
-pub fn resolve_image_original_paths(
-    app: &AppHandle,
-    image_files: Vec<String>,
-) -> Result<HashMap<String, String>, String> {
-    let img_dir = images_dir(app)?;
-    let existing: HashSet<String> = fs::read_dir(&img_dir)
+fn resolve_original_paths_in_dir(
+    img_dir: &Path,
+    image_files: &[String],
+) -> HashMap<String, String> {
+    let mut result = HashMap::with_capacity(image_files.len());
+    if image_files.len() <= DIRECT_LOOKUP_THRESHOLD {
+        for raw_name in image_files {
+            let Ok(safe_name) = safe_filename(raw_name) else {
+                continue;
+            };
+            let orig_path = img_dir.join(&safe_name);
+            if orig_path.is_file() {
+                result.insert(raw_name.clone(), orig_path.to_string_lossy().to_string());
+            }
+        }
+        return result;
+    }
+
+    let existing: HashSet<String> = fs::read_dir(img_dir)
         .ok()
         .map(|rd| {
             rd.flatten()
@@ -235,16 +293,29 @@ pub fn resolve_image_original_paths(
         })
         .unwrap_or_default();
 
-    let mut result = HashMap::with_capacity(image_files.len());
     for raw_name in image_files {
-        let Ok(safe_name) = safe_filename(&raw_name) else {
+        let Ok(safe_name) = safe_filename(raw_name) else {
             continue;
         };
         if existing.contains(&safe_name) {
-            result.insert(raw_name, img_dir.join(&safe_name).to_string_lossy().to_string());
+            result.insert(
+                raw_name.clone(),
+                img_dir.join(&safe_name).to_string_lossy().to_string(),
+            );
         }
     }
-    Ok(result)
+    result
+}
+
+pub fn resolve_image_original_paths(
+    app: &AppHandle,
+    image_files: Vec<String>,
+) -> Result<HashMap<String, String>, String> {
+    if image_files.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let img_dir = images_dir(app)?;
+    Ok(resolve_original_paths_in_dir(&img_dir, &image_files))
 }
 
 pub fn get_image_original_path(app: &AppHandle, image_file: String) -> Result<String, String> {
@@ -502,4 +573,34 @@ pub fn check_paths_exist(paths: Vec<String>) -> HashMap<String, bool> {
     });
 
     checked.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+
+    #[test]
+    fn direct_lookup_resolves_small_batch_without_full_scan() {
+        let temp = env::temp_dir().join(format!("clipline_media_lookup_{}", random_suffix_6()));
+        let img_dir = temp.join("images");
+        let t_dir = img_dir.join("thumbs");
+        fs::create_dir_all(&t_dir).unwrap();
+
+        fs::write(img_dir.join("a.png"), b"img").unwrap();
+        fs::write(t_dir.join(thumb_filename_for("a.png")), b"thumb").unwrap();
+
+        let requested = vec!["a.png".to_string(), "missing.png".to_string()];
+        let orig = resolve_original_paths_in_dir(&img_dir, &requested);
+        assert_eq!(orig.len(), 1);
+        assert!(orig.contains_key("a.png"));
+        assert!(!orig.contains_key("missing.png"));
+
+        let thumbs = resolve_existing_thumbs_in_dir(&t_dir, &requested);
+        assert_eq!(thumbs.len(), 1);
+        assert!(thumbs.contains_key("a.png"));
+        assert!(!thumbs.contains_key("missing.png"));
+
+        let _ = fs::remove_dir_all(&temp);
+    }
 }
