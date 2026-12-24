@@ -124,6 +124,7 @@ export function ContextMenu({
   const [moveSubmenuOpen, setMoveSubmenuOpen] = useState(false);
   const [expirySubmenuOpen, setExpirySubmenuOpen] = useState(false);
   const [submenuFlipLeft, setSubmenuFlipLeft] = useState(false);
+  const [submenuFlipUp, setSubmenuFlipUp] = useState(false);
 
   useLayoutEffect(() => {
     const el = menuRef.current;
@@ -142,6 +143,7 @@ export function ContextMenu({
     }
     setPos({ left, top, ready: true });
     setSubmenuFlipLeft(left + rect.width + 148 > vw - MARGIN);
+    setSubmenuFlipUp(top + rect.height > vh - 160);
     setMoveSubmenuOpen(false);
     setExpirySubmenuOpen(false);
   }, [menu]);
@@ -436,7 +438,9 @@ export function ContextMenu({
 
             {expirySubmenuOpen && (
               <div
-                className={`absolute top-[-4px] min-w-[132px] rounded-[10px] border border-hairline bg-paper backdrop-blur-xl p-1 shadow-[0_12px_28px_-10px_rgba(24,22,18,0.22),0_2px_6px_-2px_rgba(24,22,18,0.08)] ${
+                className={`absolute ${
+                  submenuFlipUp ? "bottom-[-4px]" : "top-[-4px]"
+                } min-w-[136px] max-h-[calc(100vh-16px)] overflow-y-auto no-scrollbar rounded-[10px] border border-hairline bg-paper backdrop-blur-xl p-1 shadow-[0_12px_28px_-10px_rgba(24,22,18,0.22),0_2px_6px_-2px_rgba(24,22,18,0.08)] ${
                   submenuFlipLeft ? "right-full mr-1" : "left-full ml-1"
                 }`}
               >
@@ -488,7 +492,9 @@ export function ContextMenu({
 
               {moveSubmenuOpen && (
                 <div
-                  className={`absolute top-[-4px] min-w-[132px] rounded-[10px] border border-hairline bg-paper backdrop-blur-xl p-1 shadow-[0_12px_28px_-10px_rgba(24,22,18,0.22),0_2px_6px_-2px_rgba(24,22,18,0.08)] ${
+                  className={`absolute ${
+                    submenuFlipUp ? "bottom-[-4px]" : "top-[-4px]"
+                  } min-w-[132px] max-h-[calc(100vh-16px)] overflow-y-auto no-scrollbar rounded-[10px] border border-hairline bg-paper backdrop-blur-xl p-1 shadow-[0_12px_28px_-10px_rgba(24,22,18,0.22),0_2px_6px_-2px_rgba(24,22,18,0.08)] ${
                     submenuFlipLeft ? "right-full mr-1" : "left-full ml-1"
                   }`}
                 >

@@ -100,6 +100,10 @@ export function ClipboardHistoryPopover({
             exit={{ opacity: 0, y: -3, scale: 0.97 }}
             transition={{ duration: 0.12, ease: "easeOut" }}
             onPointerDown={(e) => e.stopPropagation()}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
             onMouseLeave={() => setHoveredImageUrl(null)}
             className="absolute right-0 top-full mt-2 w-[288px] max-h-[260px] flex flex-col rounded-[11px] border border-hairline bg-paper text-ink shadow-[0_16px_36px_-10px_rgba(24,22,18,0.28)] z-[65] overflow-visible"
           >
