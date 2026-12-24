@@ -12,7 +12,7 @@ const COLLAPSED_HEIGHT: f64 = 26.0;
 const SIDE_HANDLE_WIDTH: f64 = 26.0;
 const SIDE_HANDLE_HEIGHT: f64 = 128.0;
 const SIDE_HANDLE_TOP_OFFSET: f64 = 160.0;
-const MACOS_TOP_BREATHING_GAP: f64 = 12.0;
+const MACOS_TOP_BREATHING_GAP: f64 = 32.0;
 const EXPANDED_MAX_WIDTH: f64 = 1020.0;
 const EXPANDED_HEIGHT: f64 = 580.0;
 const MIN_EXPANDED_WIDTH: f64 = 320.0;
@@ -58,7 +58,7 @@ pub fn position_window_top_with_align(
             "right" => mon.x + mon.width - phys_w - edge_pad,
             _ => mon.x + (mon.width - phys_w) / 2,
         };
-        // macOS 展开态比 visibleFrame.top 额外下移 12px，防止操作挂杆标签时过冲触发系统上栏
+        // macOS 展开态比 visibleFrame.top 额外下移 32px，防止操作挂杆标签时过冲触发系统上栏
         let top_gap = if cfg!(target_os = "macos") && clamp_to_monitor {
             (MACOS_TOP_BREATHING_GAP * scale).round() as i32
         } else {
