@@ -563,7 +563,7 @@ export function SettingsModal({
                       ClipLine
                     </span>
                     <span className="px-1.5 py-0.5 rounded-[5px] text-[10px] font-mono bg-[var(--color-paper)] border border-[var(--color-hairline)] text-[var(--color-ink-secondary)]">
-                      v{updateResult?.currentVersion ?? APP_VERSION}
+                      v{(updateResult?.currentVersion ?? APP_VERSION).replace(/^v/i, "").replace(/\.0$/, "")}
                     </span>
                   </div>
                   <div className="text-[10.5px] text-[var(--color-ink-muted)] mt-0.5">
