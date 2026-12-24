@@ -1,12 +1,17 @@
 use super::media::thumb_filename_for;
-use super::settings::{backups_dir, data_dir, files_dir, images_dir, thumbs_dir};
-use super::{now_ms, random_suffix_6, safe_filename, write_atomic, STORE_FILENAME, STORE_TMP_FILENAME};
+use super::settings::{backups_dir, base_app_data_dir, data_dir, files_dir, images_dir, thumbs_dir};
+use super::{
+    now_ms, random_suffix_6, safe_filename, write_atomic, STORE_FILENAME, STORE_TMP_FILENAME,
+    UI_STATE_FILENAME, UI_STATE_TMP_FILENAME,
+};
 use crate::models::{AppState, CardItem, Rack, RackStore, CURRENT_SCHEMA_VERSION};
 use crate::platform;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -126,51 +131,100 @@ pub(crate) fn rotate_backup(app: &AppHandle, source_file: &Path) -> Result<(), S
     Ok(())
 }
 
-pub fn load_store(app: &AppHandle) -> Result<RackStore, String> {
-    let dir = data_dir(app)?;
-    let file = dir.join(STORE_FILENAME);
-    if !file.exists() {
-        let store = default_store();
-        let json = serde_json::to_string_pretty(&store).map_err(|e| e.to_string())?;
-        let tmp = dir.join(STORE_TMP_FILENAME);
-        write_atomic(&file, &tmp, json.as_bytes())?;
-        return Ok(store);
-    }
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct UiState {
+    #[serde(default)]
+    active_rack_id: String,
+}
 
-    let content = fs::read_to_string(&file).map_err(|e| format!("读取数据失败: {e}"))?;
-    match serde_json::from_str::<RackStore>(&content) {
-        Ok(mut store) => {
-            if store.schema_version == 0 {
-                store.schema_version = CURRENT_SCHEMA_VERSION;
-            }
-            Ok(store)
-        }
-        Err(parse_err) => {
-            let corrupted_name = format!("rack_data.corrupted.{}.json", now_ms());
-            let corrupted_path = dir.join(&corrupted_name);
-            let rename_msg = match fs::rename(&file, &corrupted_path) {
-                Ok(_) => format!("已将损坏文件隔离为 {corrupted_name}"),
-                Err(re) => format!("尝试隔离损坏文件失败: {re}"),
-            };
-            Err(format!(
-                "数据文件 rack_data.json 解析失败（{parse_err}），{rename_msg}"
-            ))
+fn load_ui_state(app: &AppHandle) -> Option<UiState> {
+    let dir = base_app_data_dir(app).ok()?;
+    let file = dir.join(UI_STATE_FILENAME);
+    let content = fs::read_to_string(&file).ok()?;
+    serde_json::from_str::<UiState>(&content).ok()
+}
+
+fn save_ui_state(app: &AppHandle, active_rack_id: &str) -> Result<(), String> {
+    let dir = base_app_data_dir(app)?;
+    let file = dir.join(UI_STATE_FILENAME);
+    let tmp = dir.join(UI_STATE_TMP_FILENAME);
+    let state = UiState {
+        active_rack_id: active_rack_id.to_string(),
+    };
+    let json = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
+    write_atomic(&file, &tmp, &json)
+}
+
+pub fn invalidate_store_cache(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut guard) = state.store_cache.write() {
+            *guard = None;
         }
     }
 }
 
-pub fn save_store(app: &AppHandle, store: &RackStore) -> Result<(), String> {
+pub fn load_store(app: &AppHandle) -> Result<RackStore, String> {
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(guard) = state.store_cache.read() {
+            if let Some(ref cached) = *guard {
+                return Ok(cached.clone());
+            }
+        }
+    }
+
+    let dir = data_dir(app)?;
+    let file = dir.join(STORE_FILENAME);
+    let mut store = if !file.exists() {
+        let store = default_store();
+        let json = serde_json::to_vec(&store).map_err(|e| e.to_string())?;
+        let tmp = dir.join(STORE_TMP_FILENAME);
+        write_atomic(&file, &tmp, &json)?;
+        store
+    } else {
+        let content = fs::read_to_string(&file).map_err(|e| format!("读取数据失败: {e}"))?;
+        match serde_json::from_str::<RackStore>(&content) {
+            Ok(mut store) => {
+                if store.schema_version == 0 {
+                    store.schema_version = CURRENT_SCHEMA_VERSION;
+                }
+                store
+            }
+            Err(parse_err) => {
+                let corrupted_name = format!("rack_data.corrupted.{}.json", now_ms());
+                let corrupted_path = dir.join(&corrupted_name);
+                let rename_msg = match fs::rename(&file, &corrupted_path) {
+                    Ok(_) => format!("已将损坏文件隔离为 {corrupted_name}"),
+                    Err(re) => format!("尝试隔离损坏文件失败: {re}"),
+                };
+                return Err(format!(
+                    "数据文件 rack_data.json 解析失败（{parse_err}），{rename_msg}"
+                ));
+            }
+        }
+    };
+
+    // Overlay machine-local active_rack_id if valid
+    if let Some(ui) = load_ui_state(app) {
+        if !ui.active_rack_id.is_empty() && store.racks.iter().any(|r| r.id == ui.active_rack_id) {
+            store.active_rack_id = ui.active_rack_id;
+        }
+    }
+
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut guard) = state.store_cache.write() {
+            *guard = Some(store.clone());
+        }
+    }
+
+    Ok(store)
+}
+
+fn persist_store_to_disk(app: &AppHandle, store: &RackStore) -> Result<(), String> {
     let dir = data_dir(app)?;
     let file = dir.join(STORE_FILENAME);
     let tmp = dir.join(STORE_TMP_FILENAME);
 
-    let json = if store.schema_version == 0 {
-        let mut normalized = store.clone();
-        normalized.schema_version = CURRENT_SCHEMA_VERSION;
-        serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?
-    } else {
-        serde_json::to_string_pretty(store).map_err(|e| e.to_string())?
-    };
+    let json = serde_json::to_vec(store).map_err(|e| e.to_string())?;
 
     let now = now_ms();
     let should_backup = app
@@ -187,11 +241,79 @@ pub fn save_store(app: &AppHandle, store: &RackStore) -> Result<(), String> {
         }
     }
 
-    write_atomic(&file, &tmp, json.as_bytes())?;
+    write_atomic(&file, &tmp, &json)?;
     if let Some(state) = app.try_state::<AppState>() {
         state.last_self_save_ms.store(now_ms(), Ordering::SeqCst);
     }
     Ok(())
+}
+
+/// Starts a single background coalescing writer thread so `save_store` updates
+/// the in-memory cache immediately and coalesces rapid disk writes off the UI path.
+pub fn start_store_saver(app: AppHandle) {
+    let (tx, rx) = mpsc::sync_channel::<RackStore>(16);
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut guard) = state.store_save_tx.lock() {
+            *guard = Some(tx);
+        }
+    }
+
+    std::thread::Builder::new()
+        .name("clipline-store-saver".to_string())
+        .spawn(move || {
+            while let Ok(mut latest) = rx.recv() {
+                while let Ok(newer) = rx.try_recv() {
+                    latest = newer;
+                }
+                let _ = persist_store_to_disk(&app, &latest);
+            }
+        })
+        .ok();
+}
+
+pub fn save_store(app: &AppHandle, store: &RackStore) -> Result<(), String> {
+    let mut normalized = store.clone();
+    if normalized.schema_version == 0 {
+        normalized.schema_version = CURRENT_SCHEMA_VERSION;
+    }
+
+    let sender = if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut guard) = state.store_cache.write() {
+            *guard = Some(normalized.clone());
+        }
+        state
+            .store_save_tx
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+    } else {
+        None
+    };
+
+    let _ = save_ui_state(app, &normalized.active_rack_id);
+
+    if let Some(tx) = sender {
+        if tx.send(normalized.clone()).is_ok() {
+            return Ok(());
+        }
+    }
+
+    persist_store_to_disk(app, &normalized)
+}
+
+/// Lightweight active-rack persistence: updates memory cache + tiny local `ui_state.json`
+/// without rewriting `rack_data.json` or triggering backup rotation.
+pub fn patch_active_rack(app: &AppHandle, rack_id: &str) -> Result<(), String> {
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut guard) = state.store_cache.write() {
+            if let Some(ref mut cached) = *guard {
+                if cached.racks.iter().any(|r| r.id == rack_id) {
+                    cached.active_rack_id = rack_id.to_string();
+                }
+            }
+        }
+    }
+    save_ui_state(app, rack_id)
 }
 
 fn read_file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
@@ -231,6 +353,7 @@ pub fn start_store_watcher(app: AppHandle) {
                         .map(|s| s.last_self_save_ms.load(Ordering::SeqCst))
                         .unwrap_or(0);
                     if now_ms().saturating_sub(self_save_ms) > 1_800 {
+                        invalidate_store_cache(&app);
                         let _ = app.emit("store-external-changed", ());
                     }
                 }
@@ -262,6 +385,19 @@ pub fn cleanup_orphaned_files(app: &AppHandle) -> Result<usize, String> {
         if let Some(ref fp) = card.file_path {
             if let Ok(name) = safe_filename(fp) {
                 referenced_files.insert(name);
+            }
+        }
+    }
+
+    // Preserve active clipboard-history thumbnails created in this session
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(hist) = state.clipboard_history.lock() {
+            for entry in hist.iter() {
+                if let Some(ref tp) = entry.thumb_path {
+                    if let Some(name) = Path::new(tp).file_name().and_then(|s| s.to_str()) {
+                        referenced_thumbs.insert(name.to_string());
+                    }
+                }
             }
         }
     }

@@ -173,6 +173,16 @@ pub fn restore_foreground_window(hwnd_val: isize) {
     let _ = app.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
 }
 
+pub fn is_foreground_window(hwnd_val: isize) -> bool {
+    if hwnd_val <= 0 {
+        return true;
+    }
+    NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|app| app.processIdentifier() == hwnd_val as i32)
+        .unwrap_or(false)
+}
+
 /// Simulates `Cmd+V` on macOS using Core Graphics events.
 /// Safely degrades with a stderr warning if Accessibility permission has not been granted.
 pub fn simulate_ctrl_v() {
@@ -312,7 +322,7 @@ pub fn start_clipboard_listener(app: AppHandle) {
                 if current_count != last_count {
                     last_count = current_count;
                     if let Some(app) = CLIPBOARD_APP_HANDLE.get() {
-                        clipboard::record_clipboard_snapshot(app);
+                        clipboard::notify_clipboard_changed(app);
                     }
                 }
             }
@@ -322,9 +332,5 @@ pub fn start_clipboard_listener(app: AppHandle) {
 
 pub fn wait_dir_change(_dir: &Path, timeout_ms: u32) -> bool {
     std::thread::sleep(Duration::from_millis(timeout_ms as u64));
-    false
-}
-
-pub fn should_dismiss_tray_menu(_menu_hwnd: isize, _opener_hwnd: Option<isize>) -> bool {
     false
 }

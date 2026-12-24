@@ -74,6 +74,7 @@ export interface ClipboardHistoryItem {
   preview: string;
   text?: string;
   imageDataUrl?: string;
+  thumbPath?: string;
   width?: number;
   height?: number;
   createdAt: number;
@@ -82,6 +83,14 @@ export interface ClipboardHistoryItem {
 export interface ClipboardHistoryMeta {
   count: number;
   revision: number;
+}
+
+export interface BootstrapPayload {
+  settings: AppSettings;
+  store: RackStore;
+  shortcutStatus: ShortcutStatus;
+  clipboardMeta: ClipboardHistoryMeta;
+  activeThumbPaths: Record<string, string>;
 }
 
 export interface LinkMetadata {

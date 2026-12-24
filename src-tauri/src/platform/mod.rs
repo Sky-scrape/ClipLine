@@ -42,6 +42,10 @@ mod fallback {
 
     pub fn restore_foreground_window(_hwnd_val: isize) {}
 
+    pub fn is_foreground_window(_hwnd_val: isize) -> bool {
+        true
+    }
+
     pub fn simulate_ctrl_v() {}
 
     pub fn set_window_focusable(window: &WebviewWindow, focusable: bool) -> Result<(), String> {
@@ -90,10 +94,6 @@ mod fallback {
 
     pub fn wait_dir_change(_dir: &std::path::Path, timeout_ms: u32) -> bool {
         std::thread::sleep(std::time::Duration::from_millis(timeout_ms as u64));
-        false
-    }
-
-    pub fn should_dismiss_tray_menu(_menu_hwnd: isize, _opener_hwnd: Option<isize>) -> bool {
         false
     }
 }

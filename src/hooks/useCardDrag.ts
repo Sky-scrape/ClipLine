@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CardItem } from "../types";
+import { LIFTED_CARD_TOP_Y, RAIL_PAD_X, sampleRopeAtX } from "../lib/layout";
 
 interface DropRect {
   id: string;
@@ -22,6 +23,7 @@ interface DragSession {
   origLefts: number[];
   origCenters: number[];
   widths: number[];
+  totalWidth: number;
   minDelta: number;
   maxDelta: number;
   lastClientX: number;
@@ -32,12 +34,15 @@ interface DragSession {
   dropRects: DropRect[];
   dropRackId: string | null;
   active: boolean;
+  cardEl: HTMLElement | null;
 }
 
 interface UseCardDragOptions {
   searchQuery: string;
   visibleCardsRef: React.MutableRefObject<CardItem[]>;
   activeRackIdRef: React.MutableRefObject<string>;
+  railRef?: React.RefObject<HTMLDivElement | null>;
+  stageWidthRef?: React.MutableRefObject<number>;
   cardWidth: (card: CardItem) => number;
   cardGap: number;
   dragThresholdPx: number;
@@ -76,6 +81,14 @@ function findDropRack(
     (r) => x >= r.left - PAD && x <= r.right + PAD && y >= r.top - PAD && y <= r.bottom + PAD
   );
   return hit && hit.id !== currentRackId ? hit.id : null;
+}
+
+function clearDragCssVars(el: HTMLElement | null) {
+  if (!el) return;
+  el.style.removeProperty("--drag-x");
+  el.style.removeProperty("--drag-y");
+  el.style.removeProperty("--drag-tilt");
+  el.style.removeProperty("--drag-scale");
 }
 
 function computeTargetIdx(
@@ -160,6 +173,8 @@ export function useCardDrag({
   searchQuery,
   visibleCardsRef,
   activeRackIdRef,
+  railRef,
+  stageWidthRef,
   cardWidth,
   cardGap,
   dragThresholdPx,
@@ -169,10 +184,6 @@ export function useCardDrag({
   onDragActivated,
 }: UseCardDragOptions) {
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
-  const [dragOffsetX, setDragOffsetX] = useState(0);
-  const [dragTilt, setDragTilt] = useState(0);
-  // 0-1: how far the card is pulled up off its rope, towards the rack tabs.
-  const [dragLift, setDragLift] = useState(0);
   const [dropRackId, setDropRackId] = useState<string | null>(null);
   const [previewShifts, setPreviewShifts] = useState<Record<string, number>>({});
   const [suppressLayout, setSuppressLayout] = useState(false);
@@ -206,6 +217,10 @@ export function useCardDrag({
       const session = dragSessionRef.current;
       dragSessionRef.current = null;
       dragHeldRef.current = false;
+
+      if (session?.cardEl) {
+        clearDragCssVars(session.cardEl);
+      }
 
       if (dragCleanupRef.current) {
         dragCleanupRef.current();
@@ -267,9 +282,6 @@ export function useCardDrag({
       }
 
       setDraggingCardId(null);
-      setDragOffsetX(0);
-      setDragTilt(0);
-      setDragLift(0);
       setDropRackId(null);
       setPreviewShifts({});
     },
@@ -319,6 +331,7 @@ export function useCardDrag({
       const fromIdx = list.findIndex((c) => c.id === card.id);
       if (fromIdx === -1) return;
 
+      const cardEl = e.currentTarget as HTMLElement;
       endCardDrag();
 
       const widths = list.map((c) => cardWidth(c));
@@ -330,6 +343,7 @@ export function useCardDrag({
         origCenters.push(cursor + widths[i] / 2);
         cursor += widths[i] + cardGap;
       }
+      const totalWidth = Math.max(0, cursor - cardGap);
 
       const isPinned = Boolean(list[fromIdx].pinned);
       let minIdx = fromIdx;
@@ -355,6 +369,7 @@ export function useCardDrag({
         origLefts,
         origCenters,
         widths,
+        totalWidth,
         minDelta,
         maxDelta,
         lastClientX: e.clientX,
@@ -364,6 +379,7 @@ export function useCardDrag({
         dropRects: [],
         dropRackId: null,
         active: false,
+        cardEl,
       };
       dragSessionRef.current = session;
       dragHeldRef.current = true;
@@ -383,7 +399,6 @@ export function useCardDrag({
 
         const rawDelta = latestClientX - current.startClientX;
         if (!current.active) {
-          // A drag may start in any direction, so pulling a card straight up works too.
           const moved =
             Math.hypot(rawDelta, latestClientY - current.startClientY) >= dragThresholdPx;
           if (!moved) return;
@@ -393,22 +408,21 @@ export function useCardDrag({
           setDraggingCardId(current.cardId);
         }
 
-        // Pulling the pointer up lifts the card off the rope. A lifted card is carried by the
-        // pointer instead of sliding along the rope, and while it is over another rope's tab,
-        // that rope is where it lands.
         const lift = Math.max(
           0,
           Math.min(1, (current.startClientY - latestClientY) / LIFT_RANGE_PX)
         );
         const carried = liftFactor(lift);
-        current.dropRackId = findDropRack(
+        const nextDropRackId = findDropRack(
           latestClientX,
           latestClientY,
           current.dropRects,
           current.rackId
         );
-        setDragLift(lift);
-        setDropRackId(current.dropRackId);
+        if (nextDropRackId !== current.dropRackId) {
+          current.dropRackId = nextDropRackId;
+          setDropRackId(nextDropRackId);
+        }
 
         // Rubber-band resistance past group boundaries
         let offsetX = rawDelta;
@@ -426,8 +440,6 @@ export function useCardDrag({
         current.clampedOffsetX = offsetX;
 
         const draggedCenter = current.origCenters[current.fromIdx] + offsetX;
-        // Heading for another rope (or simply lifted off): leave this rope's order alone instead
-        // of previewing a swap.
         const nextTargetIdx =
           current.dropRackId || carried > 0.6
             ? current.fromIdx
@@ -462,8 +474,26 @@ export function useCardDrag({
         current.lastMoveTime = now;
 
         const velocityTilt = Math.max(-6.5, Math.min(6.5, -current.smoothVelocity * 4.4));
-        setDragOffsetX(offsetX);
-        setDragTilt(Number((velocityTilt + edgeTilt).toFixed(2)));
+
+        // Zero-React-re-render GPU compositor update directly on the dragged card DOM element
+        const el = current.cardEl;
+        if (el) {
+          const stageW = stageWidthRef?.current ?? 1020;
+          const railEl = railRef?.current;
+          const viewportW = railEl?.clientWidth || stageW;
+          const scrollLeft = railEl?.scrollLeft ?? 0;
+          const fitsStage = current.totalWidth + RAIL_PAD_X * 2 <= viewportW;
+          const originX = fitsStage ? (viewportW - current.totalWidth) / 2 : RAIL_PAD_X - scrollLeft;
+          const { y, angle } = sampleRopeAtX(originX + draggedCenter, stageW);
+          const arcY = (y - 6) * (1 - carried) + LIFTED_CARD_TOP_Y * carried;
+          const tilt = angle * (1 - carried) * 0.3 + velocityTilt + edgeTilt;
+          const scale = 1.025 + lift * 0.03;
+
+          el.style.setProperty("--drag-x", `${offsetX.toFixed(1)}px`);
+          el.style.setProperty("--drag-y", `${arcY.toFixed(1)}px`);
+          el.style.setProperty("--drag-tilt", `${tilt.toFixed(2)}deg`);
+          el.style.setProperty("--drag-scale", scale.toFixed(3));
+        }
       };
 
       const onPointerMove = (moveEvent: PointerEvent) => {
@@ -477,7 +507,6 @@ export function useCardDrag({
         }
       };
 
-      // Only a real release may drop the card on another rope, never a cancel or a lost window.
       const onPointerUpOrCancel = (upEvent: PointerEvent) => {
         const current = dragSessionRef.current;
         if (!current || upEvent.pointerId !== current.pointerId) return;
@@ -508,7 +537,9 @@ export function useCardDrag({
       dragThresholdPx,
       endCardDrag,
       onDragActivated,
+      railRef,
       searchQuery,
+      stageWidthRef,
       visibleCardsRef,
     ]
   );
@@ -517,15 +548,10 @@ export function useCardDrag({
     return suppressClickRef.current;
   }, []);
 
-  // Whether a card is pressed (drag running or not yet activated) — kept in a ref so an event
-  // handler reading it synchronously sees the truth before the next render.
   const isCardHeld = useCallback(() => dragHeldRef.current, []);
 
   return {
     draggingCardId,
-    dragOffsetX,
-    dragTilt,
-    dragLift,
     dropRackId,
     previewShifts,
     suppressLayout,

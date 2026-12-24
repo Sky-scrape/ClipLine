@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::Mutex;
+use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, Mutex, RwLock};
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
@@ -219,6 +220,8 @@ pub struct ClipboardHistoryItem {
     pub preview: String,
     pub text: Option<String>,
     pub image_data_url: Option<String>,
+    #[serde(default)]
+    pub thumb_path: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub created_at: u64,
@@ -239,12 +242,32 @@ pub struct ClipboardHistoryEntry {
     pub text: Option<String>,
     /// Compact fast-encoded lossless PNG kept in memory for copy/promote without holding raw RGBA.
     pub png_bytes: Option<Vec<u8>>,
-    /// Lazily generated small JPEG preview data URL, populated only when the history popover opens.
+    /// Lazily generated JPEG preview file path under thumbs/ (served via zero-copy asset://).
+    pub thumb_path: Option<String>,
+    /// Fallback data URL when thumbs_dir is unavailable.
     pub preview_data_url: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub created_at: u64,
     pub content_hash: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct DecodedImageEntry {
+    pub image_file: String,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Arc<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BootstrapPayload {
+    pub settings: AppSettings,
+    pub shortcut_status: ShortcutStatus,
+    pub store: RackStore,
+    pub active_thumb_paths: HashMap<String, String>,
+    pub clipboard_meta: ClipboardHistoryMeta,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -274,9 +297,12 @@ pub struct AppState {
     pub clipboard_history: Mutex<VecDeque<ClipboardHistoryEntry>>,
     pub clipboard_history_rev: AtomicU64,
     pub settings_cache: Mutex<Option<AppSettings>>,
+    pub store_cache: RwLock<Option<RackStore>>,
+    pub store_save_tx: Mutex<Option<SyncSender<RackStore>>>,
+    pub clipboard_signal_tx: Mutex<Option<SyncSender<()>>>,
+    pub image_rgba_cache: Mutex<VecDeque<DecodedImageEntry>>,
     pub last_self_save_ms: AtomicU64,
     pub last_backup_ms: AtomicU64,
-    pub tray_menu_generation: AtomicU64,
 }
 
 impl AppState {
@@ -295,9 +321,12 @@ impl AppState {
             clipboard_history: Mutex::new(VecDeque::with_capacity(16)),
             clipboard_history_rev: AtomicU64::new(0),
             settings_cache: Mutex::new(None),
+            store_cache: RwLock::new(None),
+            store_save_tx: Mutex::new(None),
+            clipboard_signal_tx: Mutex::new(None),
+            image_rgba_cache: Mutex::new(VecDeque::with_capacity(8)),
             last_self_save_ms: AtomicU64::new(0),
             last_backup_ms: AtomicU64::new(0),
-            tray_menu_generation: AtomicU64::new(0),
         }
     }
 }

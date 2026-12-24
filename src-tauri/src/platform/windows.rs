@@ -31,8 +31,8 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON, VK_SPACE, VK_V,
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+    VK_CONTROL, VK_SPACE, VK_V,
 };
 use windows_sys::Win32::UI::Shell::{
     DefSubclassProc, DragQueryFileW, SetWindowSubclass, ShellExecuteW, DROPFILES, HDROP,
@@ -40,7 +40,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-    IsWindow, IsWindowVisible, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    IsWindow, RegisterClassW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
     SetWindowPos, TranslateMessage, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, HWND_MESSAGE, MSG,
     SC_KEYMENU, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNORMAL, WINEVENT_OUTOFCONTEXT,
     WM_CLIPBOARDUPDATE, WM_SYSCOMMAND, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW,
@@ -247,6 +247,16 @@ pub fn restore_foreground_window(hwnd_val: isize) {
         if attached {
             AttachThreadInput(cur_thread, fg_thread, 0);
         }
+    }
+}
+
+pub fn is_foreground_window(hwnd_val: isize) -> bool {
+    let hwnd = hwnd_val as HWND;
+    unsafe {
+        if hwnd.is_null() || IsWindow(hwnd) == 0 {
+            return true;
+        }
+        GetForegroundWindow() == hwnd
     }
 }
 
@@ -598,7 +608,7 @@ unsafe extern "system" fn clipboard_wnd_proc(
 ) -> LRESULT {
     if msg == WM_CLIPBOARDUPDATE {
         if let Some(app) = CLIPBOARD_APP_HANDLE.get() {
-            clipboard::record_clipboard_snapshot(app);
+            clipboard::notify_clipboard_changed(app);
         }
         return 0;
     }
@@ -668,50 +678,5 @@ pub fn wait_dir_change(dir: &Path, timeout_ms: u32) -> bool {
         let wait_res = WaitForSingleObject(handle, timeout_ms);
         FindCloseChangeNotification(handle);
         wait_res == WAIT_OBJECT_0
-    }
-}
-
-/// Detects whether the non-focusable tray menu should dismiss: Esc pressed, mouse click outside
-/// the menu bounds, the opener window (e.g. Windows hidden-tray overflow) closed, or foreground
-/// switched to another application.
-pub fn should_dismiss_tray_menu(menu_hwnd: isize, opener_hwnd: Option<isize>) -> bool {
-    unsafe {
-        if (GetAsyncKeyState(VK_ESCAPE as i32) as u16 & 0x8000) != 0 {
-            return true;
-        }
-
-        let mouse_down = (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0
-            || (GetAsyncKeyState(VK_RBUTTON as i32) as u16 & 0x8000) != 0;
-        if mouse_down {
-            let mut pt = POINT { x: 0, y: 0 };
-            let mut rect = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
-            if GetCursorPos(&mut pt) != 0 && GetWindowRect(menu_hwnd as HWND, &mut rect) != 0 {
-                let inside = pt.x >= rect.left
-                    && pt.x <= rect.right
-                    && pt.y >= rect.top
-                    && pt.y <= rect.bottom;
-                if !inside {
-                    return true;
-                }
-            }
-        }
-
-        if let Some(opener) = opener_hwnd {
-            let opener_ptr = opener as HWND;
-            if IsWindow(opener_ptr) == 0 || IsWindowVisible(opener_ptr) == 0 {
-                return true;
-            }
-            let fg = GetForegroundWindow();
-            if !fg.is_null() && fg as isize != opener && fg as isize != menu_hwnd {
-                return true;
-            }
-        }
-
-        false
     }
 }

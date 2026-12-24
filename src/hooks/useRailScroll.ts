@@ -9,6 +9,8 @@ interface UseRailScrollOptions {
   activeRackId: string;
   searchQuery: string;
   onReset?: () => void;
+  /** Called synchronously on scroll frames to update card DOM arc CSS variables without React re-render. */
+  onScrollFrame?: (scrollLeft: number, viewportWidth: number) => void;
 }
 
 export function useRailScroll({
@@ -19,6 +21,7 @@ export function useRailScroll({
   activeRackId,
   searchQuery,
   onReset,
+  onScrollFrame,
 }: UseRailScrollOptions) {
   const [railScrollLeft, setRailScrollLeft] = useState(0);
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
@@ -28,6 +31,9 @@ export function useRailScroll({
   const railRef = useRef<HTMLDivElement>(null);
   const totalContentWidthRef = useRef(totalContentWidth);
   totalContentWidthRef.current = totalContentWidth;
+  const visibleCardsCountRef = useRef(visibleCardsCount);
+  visibleCardsCountRef.current = visibleCardsCount;
+  const lastCommittedScrollRef = useRef<number>(0);
   const scrollAnimRef = useRef<number | null>(null);
   const scrollTargetRef = useRef<number>(0);
   const scrollPosRef = useRef<number>(0);
@@ -40,6 +46,8 @@ export function useRailScroll({
   const swayRafRef = useRef<number | null>(null);
   const onResetRef = useRef(onReset);
   onResetRef.current = onReset;
+  const onScrollFrameRef = useRef(onScrollFrame);
+  onScrollFrameRef.current = onScrollFrame;
 
   const getStableMaxScroll = useCallback((el: HTMLDivElement) => {
     return Math.max(0, totalContentWidthRef.current + RAIL_PAD_X * 2 - el.clientWidth);
@@ -90,7 +98,6 @@ export function useRailScroll({
       const dt = Math.min(0.05, Math.max(0.008, (now - lastTs) / 1000));
       lastTs = now;
 
-      // Decay target sway smoothly back to 0 when scroll events pause
       if (now - lastScrollTimeRef.current > 45) {
         targetSwayRef.current *= Math.exp(-16 * dt);
         if (Math.abs(targetSwayRef.current) < 0.04) {
@@ -98,7 +105,6 @@ export function useRailScroll({
         }
       }
 
-      // Smoothly damped pendulum spring tracking targetSwayRef (zero buzz, natural settle)
       const stiffness = 135;
       const damping = 21.5;
       const force =
@@ -126,7 +132,7 @@ export function useRailScroll({
   }, []);
 
   const markScrollingActive = useCallback(() => {
-    setIsScrolling(true);
+    setIsScrolling((prev) => (prev ? prev : true));
     if (scrollEndTimerRef.current !== null) {
       window.clearTimeout(scrollEndTimerRef.current);
     }
@@ -169,7 +175,18 @@ export function useRailScroll({
         scrollPosRef.current = nextLeft;
         scrollTargetRef.current = nextLeft;
       }
-      setRailScrollLeft((prev) => (Math.abs(prev - nextLeft) < 0.25 ? prev : nextLeft));
+
+      // Direct DOM CSS-variable arc update (0 React re-renders per scroll frame!)
+      onScrollFrameRef.current?.(nextLeft, el.clientWidth);
+
+      // Only commit React railScrollLeft when virtualization (>24 cards) crosses a 180px bucket
+      if (
+        visibleCardsCountRef.current > 24 &&
+        Math.abs(nextLeft - lastCommittedScrollRef.current) >= 180
+      ) {
+        lastCommittedScrollRef.current = nextLeft;
+        setRailScrollLeft(nextLeft);
+      }
       updateScrollEdges(el);
     },
     [getStableMaxScroll, kickSwayPhysics, markScrollingActive, updateScrollEdges]
@@ -191,7 +208,6 @@ export function useRailScroll({
       const baseTarget = scrollAnimRef.current === null ? el.scrollLeft : scrollTargetRef.current;
       const clampedTarget = Math.max(0, Math.min(maxScroll, baseTarget + delta * 1.12));
 
-      // Ignore wheeling further into an already-reached wall so we don't kick sway or jitter
       if (Math.abs(clampedTarget - el.scrollLeft) < 0.5 && scrollAnimRef.current === null) {
         return;
       }
@@ -250,7 +266,13 @@ export function useRailScroll({
       scrollTargetRef.current = 0;
       lastScrollXRef.current = 0;
       lastScrollTimeRef.current = 0;
-      window.requestAnimationFrame(() => updateScrollEdges(railRef.current));
+      lastCommittedScrollRef.current = 0;
+      window.requestAnimationFrame(() => {
+        if (railRef.current) {
+          updateScrollEdges(railRef.current);
+          onScrollFrameRef.current?.(0, railRef.current.clientWidth);
+        }
+      });
     }
     setRailScrollLeft(0);
   }, [activeRackId, searchQuery, stopScrollAnimations, updateScrollEdges]);
@@ -263,8 +285,10 @@ export function useRailScroll({
     const syncMetrics = () => {
       const w = el.clientWidth || stageWidth;
       setRailWidth((prev) => (prev === w ? prev : w));
+      lastCommittedScrollRef.current = el.scrollLeft;
       setRailScrollLeft((prev) => (prev === el.scrollLeft ? prev : el.scrollLeft));
       updateScrollEdges(el);
+      onScrollFrameRef.current?.(el.scrollLeft, w);
     };
     syncMetrics();
     const ro = new ResizeObserver(syncMetrics);

@@ -1,11 +1,12 @@
 use crate::links;
 use crate::models::{
     AppState, ClipboardHistoryEntry, ClipboardHistoryItem, ClipboardHistoryMeta, ClipboardPayload,
+    DecodedImageEntry,
 };
 use crate::platform;
 use crate::storage::{
     images_dir, is_supported_image_ext, now_ms, path_display_name, random_suffix_6, safe_filename,
-    save_image_bytes_with_thumb, save_rgba_image_with_thumb,
+    save_image_bytes_with_thumb, save_rgba_image_with_thumb, thumbs_dir,
 };
 use arboard::{Clipboard, ImageData};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -17,11 +18,14 @@ use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::Ordering;
+use std::sync::{mpsc, Arc};
 use tauri::{AppHandle, Emitter, Manager};
 
 const MAX_HISTORY_ITEMS: usize = 15;
 const HISTORY_PREVIEW_MAX_SIDE: u32 = 960;
-const HISTORY_PREVIEW_JPEG_QUALITY: u8 = 92;
+const HISTORY_PREVIEW_JPEG_QUALITY: u8 = 90;
+const MAX_IMAGE_CACHE_ITEMS: usize = 6;
+const MAX_IMAGE_CACHE_BYTES: usize = 128 * 1024 * 1024;
 
 fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
     for &b in bytes {
@@ -71,7 +75,7 @@ fn encode_fast_png(width: u32, height: u32, rgba_bytes: &[u8]) -> Result<Vec<u8>
     Ok(out)
 }
 
-fn build_preview_data_url(png_bytes: &[u8]) -> Option<String> {
+fn build_preview_jpeg_bytes(png_bytes: &[u8]) -> Option<Vec<u8>> {
     let img = image::load_from_memory(png_bytes).ok()?;
     let resized = if img.width() > HISTORY_PREVIEW_MAX_SIDE || img.height() > HISTORY_PREVIEW_MAX_SIDE
     {
@@ -87,7 +91,124 @@ fn build_preview_data_url(png_bytes: &[u8]) -> Option<String> {
     let mut jpeg_bytes = Vec::with_capacity(8192);
     let mut encoder = JpegEncoder::new_with_quality(&mut jpeg_bytes, HISTORY_PREVIEW_JPEG_QUALITY);
     encoder.encode_image(&rgb).ok()?;
+    Some(jpeg_bytes)
+}
+
+fn build_preview_data_url(png_bytes: &[u8]) -> Option<String> {
+    let jpeg_bytes = build_preview_jpeg_bytes(png_bytes)?;
     Some(format!("data:image/jpeg;base64,{}", BASE64.encode(&jpeg_bytes)))
+}
+
+fn build_history_thumb_file(app: &AppHandle, entry_id: &str, png_bytes: &[u8]) -> Option<String> {
+    let t_dir = thumbs_dir(app).ok()?;
+    let jpeg_bytes = build_preview_jpeg_bytes(png_bytes)?;
+    let path = t_dir.join(format!("{entry_id}.jpg"));
+    fs::write(&path, &jpeg_bytes).ok()?;
+    Some(path.to_string_lossy().to_string())
+}
+
+fn remove_history_thumb_file(thumb_path: &Option<String>) {
+    if let Some(ref p) = thumb_path {
+        let _ = fs::remove_file(p);
+    }
+}
+
+fn get_cached_image(app: &AppHandle, safe_name: &str) -> Option<(u32, u32, Arc<Vec<u8>>)> {
+    let state = app.state::<AppState>();
+    let mut guard = state.image_rgba_cache.lock().ok()?;
+    let pos = guard.iter().position(|e| e.image_file == safe_name)?;
+    let entry = guard.remove(pos)?;
+    let res = (entry.width, entry.height, Arc::clone(&entry.rgba));
+    guard.push_front(entry);
+    Some(res)
+}
+
+fn put_cached_image(app: &AppHandle, safe_name: String, width: u32, height: u32, rgba: Arc<Vec<u8>>) {
+    if rgba.len() > MAX_IMAGE_CACHE_BYTES / 2 {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let Ok(mut guard) = state.image_rgba_cache.lock() else {
+        return;
+    };
+    guard.retain(|e| e.image_file != safe_name);
+    guard.push_front(DecodedImageEntry {
+        image_file: safe_name,
+        width,
+        height,
+        rgba,
+    });
+    let mut total_bytes: usize = guard.iter().map(|e| e.rgba.len()).sum();
+    while guard.len() > MAX_IMAGE_CACHE_ITEMS || total_bytes > MAX_IMAGE_CACHE_BYTES {
+        if let Some(evicted) = guard.pop_back() {
+            total_bytes = total_bytes.saturating_sub(evicted.rgba.len());
+        } else {
+            break;
+        }
+    }
+}
+
+pub fn invalidate_image_cache(app: &AppHandle, image_file: &str) {
+    if let Ok(safe_name) = safe_filename(image_file) {
+        let state = app.state::<AppState>();
+        if let Ok(mut guard) = state.image_rgba_cache.lock() {
+            guard.retain(|e| e.image_file != safe_name);
+        };
+    }
+}
+
+/// Pre-decodes an image card into the in-memory RGBA LRU cache (e.g. on hover) so clicking copy is <2ms.
+pub fn prefetch_image_copy(app: &AppHandle, image_file: String) {
+    let Ok(safe_name) = safe_filename(&image_file) else {
+        return;
+    };
+    if get_cached_image(app, &safe_name).is_some() {
+        return;
+    }
+    let Ok(dir) = images_dir(app) else {
+        return;
+    };
+    let path = dir.join(&safe_name);
+    let Ok(img) = image::open(&path) else {
+        return;
+    };
+    let rgba = img.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    put_cached_image(app, safe_name, width, height, Arc::new(rgba.into_raw()));
+}
+
+/// Starts a dedicated background worker thread so WM_CLIPBOARDUPDATE never blocks the OS message loop.
+pub fn start_clipboard_worker(app: AppHandle) {
+    let (tx, rx) = mpsc::sync_channel::<()>(1);
+    let state = app.state::<AppState>();
+    if let Ok(mut guard) = state.clipboard_signal_tx.lock() {
+        *guard = Some(tx);
+    }
+    std::thread::Builder::new()
+        .name("clipline-clipboard-worker".to_string())
+        .spawn(move || {
+            while rx.recv().is_ok() {
+                // Coalesce burst clipboard notifications into a single capture pass.
+                while rx.try_recv().is_ok() {}
+                record_clipboard_snapshot(&app);
+            }
+        })
+        .ok();
+}
+
+/// Non-blocking signal called from OS clipboard listener callbacks.
+pub fn notify_clipboard_changed(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let sent = state
+        .clipboard_signal_tx
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|tx| tx.try_send(()).is_ok()))
+        .unwrap_or(false);
+    if !sent {
+        // Fallback if worker wasn't initialized (e.g., tests).
+        record_clipboard_snapshot(app);
+    }
 }
 
 fn emit_history_meta(app: &AppHandle, count: usize) {
@@ -119,16 +240,25 @@ pub fn copy_text(app: Option<&AppHandle>, text: String) -> Result<(), String> {
 pub fn copy_image(app: &AppHandle, image_file: String) -> Result<(), String> {
     mark_ignore_clipboard(Some(app));
     let safe_name = safe_filename(&image_file)?;
-    let path = images_dir(app)?.join(safe_name);
-    let img = image::open(&path).map_err(|e| format!("读取图片失败: {e}"))?;
-    let rgba = img.to_rgba8();
-    let (width, height) = rgba.dimensions();
+
+    let (width, height, rgba_arc) = if let Some(hit) = get_cached_image(app, &safe_name) {
+        hit
+    } else {
+        let path = images_dir(app)?.join(&safe_name);
+        let img = image::open(&path).map_err(|e| format!("读取图片失败: {e}"))?;
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        let arc = Arc::new(rgba.into_raw());
+        put_cached_image(app, safe_name, w, h, Arc::clone(&arc));
+        (w, h, arc)
+    };
+
     let mut clipboard = Clipboard::new().map_err(|e| format!("无法访问剪贴板: {e}"))?;
     clipboard
         .set_image(ImageData {
             width: width as usize,
             height: height as usize,
-            bytes: Cow::Owned(rgba.into_raw()),
+            bytes: Cow::Borrowed(rgba_arc.as_slice()),
         })
         .map_err(|e| format!("复制图片到剪贴板失败: {e}"))
 }
@@ -308,6 +438,7 @@ pub fn record_clipboard_snapshot(app: &AppHandle) {
                     preview,
                     text: Some(text),
                     png_bytes: None,
+                    thumb_path: None,
                     preview_data_url: None,
                     width: None,
                     height: None,
@@ -338,6 +469,7 @@ pub fn record_clipboard_snapshot(app: &AppHandle) {
                 preview: format!("图片 {}×{}", width, height),
                 text: None,
                 png_bytes: Some(png_bytes),
+                thumb_path: None,
                 preview_data_url: None,
                 width: Some(width),
                 height: Some(height),
@@ -361,7 +493,9 @@ pub fn record_clipboard_snapshot(app: &AppHandle) {
         };
         guard.push_front(new_entry);
         while guard.len() > MAX_HISTORY_ITEMS {
-            guard.pop_back();
+            if let Some(evicted) = guard.pop_back() {
+                remove_history_thumb_file(&evicted.thumb_path);
+            }
         }
         Some(guard.len())
     };
@@ -390,9 +524,14 @@ pub fn get_clipboard_history(app: &AppHandle) -> Vec<ClipboardHistoryItem> {
     guard
         .iter_mut()
         .map(|entry| {
-            if entry.kind == "image" && entry.preview_data_url.is_none() {
+            if entry.kind == "image" && entry.thumb_path.is_none() && entry.preview_data_url.is_none()
+            {
                 if let Some(ref png) = entry.png_bytes {
-                    entry.preview_data_url = build_preview_data_url(png);
+                    if let Some(path) = build_history_thumb_file(app, &entry.id, png) {
+                        entry.thumb_path = Some(path);
+                    } else {
+                        entry.preview_data_url = build_preview_data_url(png);
+                    }
                 }
             }
             ClipboardHistoryItem {
@@ -401,6 +540,7 @@ pub fn get_clipboard_history(app: &AppHandle) -> Vec<ClipboardHistoryItem> {
                 preview: entry.preview.clone(),
                 text: entry.text.clone(),
                 image_data_url: entry.preview_data_url.clone(),
+                thumb_path: entry.thumb_path.clone(),
                 width: entry.width,
                 height: entry.height,
                 created_at: entry.created_at,
@@ -412,6 +552,9 @@ pub fn get_clipboard_history(app: &AppHandle) -> Vec<ClipboardHistoryItem> {
 pub fn clear_clipboard_history(app: &AppHandle) {
     let state = app.state::<AppState>();
     if let Ok(mut guard) = state.clipboard_history.lock() {
+        for item in guard.iter() {
+            remove_history_thumb_file(&item.thumb_path);
+        }
         guard.clear();
     }
     emit_history_meta(app, 0);
@@ -424,7 +567,14 @@ pub fn delete_clipboard_history_item(app: &AppHandle, id: &str) {
             return;
         };
         let before = guard.len();
-        guard.retain(|item| item.id != id);
+        guard.retain(|item| {
+            if item.id == id {
+                remove_history_thumb_file(&item.thumb_path);
+                false
+            } else {
+                true
+            }
+        });
         if guard.len() != before {
             Some(guard.len())
         } else {

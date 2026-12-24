@@ -32,6 +32,7 @@ import {
   toAssetUrl,
 } from "../lib/bridge";
 import { extractDomain, extractExt, isValidHttpUrl } from "../lib/pathAndUrl";
+import { recordCardUsage } from "../lib/search";
 import { playClipSound } from "../lib/sound";
 import {
   hasTemplateVariables,
@@ -262,6 +263,7 @@ export function useCardActions({
             return;
           }
           await openPath(targetUrl);
+          recordCardUsage(card.id);
           playClipSound("copy", card.clipStyle, settings.soundEnabled);
           finishWithFeedback(`已打开「${card.title || extractDomain(targetUrl)}」`);
           return;
@@ -273,6 +275,7 @@ export function useCardActions({
             return;
           }
           await openPath(card.filePath);
+          recordCardUsage(card.id);
           playClipSound("copy", card.clipStyle, settings.soundEnabled);
           finishWithFeedback(`已打开「${card.title || (card.kind === "folder" ? "文件夹" : "文档")}」`);
           return;
@@ -299,18 +302,15 @@ export function useCardActions({
           await copyText(textToCopy);
         }
 
+        recordCardUsage(card.id);
         playClipSound("copy", card.clipStyle, settings.soundEnabled);
 
         const copyToast = `已复制「${card.title || (card.kind === "image" ? "图片" : "便签")}」`;
 
         if (settings.autoPaste && canAutoClose(shiftKey)) {
-          setCopiedCardId(card.id);
-          showToast(copyToast);
-          window.setTimeout(() => {
-            setCopiedCardId((curr) => (curr === card.id ? null : curr));
-            void closeRack();
-            void autoPasteAfterCopy();
-          }, 260);
+          // Zero-dead-wait auto-paste: immediately fold rack and trigger OS-focus-confirmed paste
+          void closeRack();
+          void autoPasteAfterCopy();
           return;
         }
 

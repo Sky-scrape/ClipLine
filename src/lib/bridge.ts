@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type {
   AppSettings,
+  BootstrapPayload,
   ClipboardHistoryItem,
   ClipboardHistoryMeta,
   ClipboardPayload,
@@ -43,6 +44,29 @@ async function withNativeDialog<T>(open: () => Promise<T>): Promise<T> {
   }
 }
 
+export async function bootstrapApp(): Promise<BootstrapPayload> {
+  if (isTauriEnv()) {
+    const res = await invoke<BootstrapPayload>("bootstrap_app");
+    const activeThumbPaths: Record<string, string> = {};
+    for (const [key, filePath] of Object.entries(res.activeThumbPaths ?? {})) {
+      if (filePath) activeThumbPaths[key] = convertFileSrc(filePath);
+    }
+    return { ...res, activeThumbPaths };
+  }
+  const store = devFallback.loadStore();
+  const settings = devFallback.getSettings();
+  const activeImages = store.cards
+    .filter((c) => c.rackId === store.activeRackId && c.kind === "image" && c.imageFile)
+    .map((c) => c.imageFile as string);
+  return {
+    settings,
+    store,
+    shortcutStatus: { shortcut: settings.shortcut, registered: true, error: null },
+    clipboardMeta: { count: 0, revision: 0 },
+    activeThumbPaths: devFallback.resolveImageThumbUrls(activeImages),
+  };
+}
+
 export async function loadStore(): Promise<RackStore> {
   return isTauriEnv() ? invoke<RackStore>("load_store") : devFallback.loadStore();
 }
@@ -53,6 +77,20 @@ export async function saveStore(store: RackStore): Promise<void> {
     return;
   }
   devFallback.saveStore(store);
+}
+
+export async function patchActiveRack(rackId: string): Promise<void> {
+  if (isTauriEnv()) {
+    await invoke("patch_active_rack", { rackId });
+    return;
+  }
+  const current = devFallback.loadStore();
+  devFallback.saveStore({ ...current, activeRackId: rackId });
+}
+
+export function prefetchImageCopy(imageFile: string): void {
+  if (!imageFile || !isTauriEnv()) return;
+  void invoke("prefetch_image_copy", { imageFile }).catch(() => {});
 }
 
 export async function copyText(text: string): Promise<void> {
@@ -373,7 +411,13 @@ export async function getClipboardHistoryMeta(): Promise<ClipboardHistoryMeta> {
 }
 
 export async function getClipboardHistory(): Promise<ClipboardHistoryItem[]> {
-  return isTauriEnv() ? invoke<ClipboardHistoryItem[]>("get_clipboard_history") : [];
+  if (!isTauriEnv()) return [];
+  const items = await invoke<ClipboardHistoryItem[]>("get_clipboard_history");
+  return items.map((item) => ({
+    ...item,
+    imageDataUrl:
+      item.imageDataUrl ?? (item.thumbPath ? convertFileSrc(item.thumbPath) : undefined),
+  }));
 }
 
 export async function clearClipboardHistory(): Promise<void> {

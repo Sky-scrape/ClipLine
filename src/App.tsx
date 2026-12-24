@@ -14,6 +14,7 @@ import { ContextMenu } from "./components/ContextMenu";
 import { RopeBackdrop } from "./components/RopeBackdrop";
 import { RackToolbar } from "./components/RackToolbar";
 import {
+  bootstrapApp,
   checkPathsExist,
   clearClipboardHistory,
   DEFAULT_SETTINGS,
@@ -21,9 +22,6 @@ import {
   deleteImage,
   deleteStoredFile,
   getClipboardHistory,
-  getClipboardHistoryMeta,
-  getSettings,
-  getShortcutStatus,
   importDroppedPaths,
   isTauriEnv,
   listenClipboardHistoryMeta,
@@ -32,6 +30,8 @@ import {
   listenMenubarDndDropText,
   listenStoreExternalChanged,
   loadStore,
+  patchActiveRack,
+  prefetchImageCopy,
   resolveImageOriginalUrls,
   resolveImageThumbUrls,
   saveSettings,
@@ -44,14 +44,14 @@ import {
   cardWidth,
   DRAG_THRESHOLD_PX,
   findVisibleCardRange,
-  LIFTED_CARD_TOP_Y,
   RAIL_PAD_X,
   sampleRopeAtX,
 } from "./lib/layout";
+import { filterAndRankCards } from "./lib/search";
 import { hasTemplateVariables } from "./lib/template";
 import { formatShortcutForDisplay, PASTE_SHORTCUT_LABEL } from "./lib/platform";
 import { useAsyncListener } from "./hooks/useAsyncListener";
-import { liftFactor, useCardDrag } from "./hooks/useCardDrag";
+import { useCardDrag } from "./hooks/useCardDrag";
 import { insertCardIntoRack, normalizeRackCards, useRackStore } from "./hooks/useRackStore";
 import { NO_OVERLAY, useRackWindow } from "./hooks/useRackWindow";
 import { useRailScroll } from "./hooks/useRailScroll";
@@ -127,38 +127,31 @@ export default function App() {
     return counts;
   }, [store]);
 
-  const searchIndex = useMemo(() => {
-    if (!store) return [];
-    return store.cards.map((card) => ({
-      card,
-      haystack: `${card.title}\0${card.content}\0${card.filePath ?? ""}\0${card.fileExt ?? ""}`.toLowerCase(),
-    }));
+  const rackNamesById = useMemo(() => {
+    const map: Record<string, string> = {};
+    if (!store) return map;
+    for (const rack of store.racks) {
+      map[rack.id] = rack.name;
+    }
+    return map;
   }, [store]);
 
   const visibleCards = useMemo(() => {
     if (!store) return [];
-    const q = searchQuery.trim().toLowerCase();
+    if (searchQuery.trim()) {
+      return filterAndRankCards(store.cards, searchQuery, rackNamesById);
+    }
     const pinned: CardItem[] = [];
     const normal: CardItem[] = [];
-    if (q) {
-      for (let i = 0; i < searchIndex.length; i++) {
-        const entry = searchIndex[i];
-        if (entry.haystack.includes(q)) {
-          if (entry.card.pinned) pinned.push(entry.card);
-          else normal.push(entry.card);
-        }
-      }
-    } else {
-      for (let i = 0; i < store.cards.length; i++) {
-        const card = store.cards[i];
-        if (card.rackId === activeRackId) {
-          if (card.pinned) pinned.push(card);
-          else normal.push(card);
-        }
+    for (let i = 0; i < store.cards.length; i++) {
+      const card = store.cards[i];
+      if (card.rackId === activeRackId) {
+        if (card.pinned) pinned.push(card);
+        else normal.push(card);
       }
     }
     return pinned.length > 0 ? [...pinned, ...normal] : normal;
-  }, [store, searchIndex, activeRackId, searchQuery]);
+  }, [store, rackNamesById, activeRackId, searchQuery]);
 
   const cardLayout = useMemo(() => buildCardLayout(visibleCards), [visibleCards]);
 
@@ -166,6 +159,10 @@ export default function App() {
   visibleCardsRef.current = visibleCards;
   const activeRackIdRef = useRef<string>(activeRackId);
   activeRackIdRef.current = activeRackId;
+  const cardLayoutRef = useRef(cardLayout);
+  cardLayoutRef.current = cardLayout;
+  const railElBridgeRef = useRef<HTMLDivElement | null>(null);
+  const stageWidthRef = useRef<number>(1020);
 
   // Ref bridges so useCardDrag can run before useRackWindow & useCardActions with no circular deps
   const commitMoveRef = useRef<(rackId: string, fromIdx: number, toIdx: number) => void>(() => {});
@@ -184,9 +181,6 @@ export default function App() {
 
   const {
     draggingCardId,
-    dragOffsetX,
-    dragTilt,
-    dragLift,
     dropRackId,
     previewShifts,
     suppressLayout,
@@ -200,6 +194,8 @@ export default function App() {
     searchQuery,
     visibleCardsRef,
     activeRackIdRef,
+    railRef: railElBridgeRef,
+    stageWidthRef,
     cardWidth,
     cardGap: CARD_GAP,
     dragThresholdPx: DRAG_THRESHOLD_PX,
@@ -211,6 +207,8 @@ export default function App() {
 
   const isDraggingCardRef = useRef(isDraggingCard);
   isDraggingCardRef.current = isDraggingCard;
+  const draggingCardIdRef = useRef(draggingCardId);
+  draggingCardIdRef.current = draggingCardId;
 
   const {
     expanded,
@@ -253,12 +251,44 @@ export default function App() {
     },
   });
 
+  stageWidthRef.current = stageWidth;
+
   const handleRailReset = useCallback(() => {
     endCardDrag();
     if (overlayRef.current.type === "context-menu") {
       setOverlay(NO_OVERLAY);
     }
   }, [endCardDrag, overlayRef, setOverlay]);
+
+  const handleScrollFrame = useCallback((scrollLeft: number, viewportW: number) => {
+    const rail = railElBridgeRef.current;
+    if (!rail) return;
+    const cards = visibleCardsRef.current;
+    if (cards.length === 0) return;
+    const { lefts, widths, totalWidth } = cardLayoutRef.current;
+    const sw = stageWidthRef.current;
+    const vw = viewportW || sw;
+    const fitsStage = totalWidth + RAIL_PAD_X * 2 <= vw;
+    const originX = fitsStage ? (vw - totalWidth) / 2 : RAIL_PAD_X - scrollLeft;
+
+    const indexById = new Map<string, number>();
+    for (let i = 0; i < cards.length; i++) {
+      indexById.set(cards[i].id, i);
+    }
+
+    const cardEls = rail.querySelectorAll<HTMLElement>("[data-card-id]");
+    for (let k = 0; k < cardEls.length; k++) {
+      const el = cardEls[k];
+      const id = el.dataset.cardId;
+      if (!id || id === draggingCardIdRef.current) continue;
+      const idx = indexById.get(id);
+      if (idx === undefined) continue;
+      const centerX = originX + lefts[idx] + widths[idx] / 2;
+      const { y, angle } = sampleRopeAtX(centerX, sw);
+      el.style.setProperty("--card-arc-y", `${(y - 6).toFixed(1)}px`);
+      el.style.setProperty("--card-arc-angle", `${angle.toFixed(2)}deg`);
+    }
+  }, []);
 
   const { railRef, railScrollLeft, scrollEdges, railWidth, isScrolling, handleRailScroll } = useRailScroll({
     expanded,
@@ -268,7 +298,9 @@ export default function App() {
     activeRackId,
     searchQuery,
     onReset: handleRailReset,
+    onScrollFrame: handleScrollFrame,
   });
+  railElBridgeRef.current = railRef.current;
 
   const actions = useCardActions({
     store,
@@ -303,6 +335,18 @@ export default function App() {
     return () => window.removeEventListener("contextmenu", onGlobalContextMenu);
   }, []);
 
+  const selectRack = useCallback(
+    (rackId: string) => {
+      const current = storeRef.current;
+      if (!current || current.activeRackId === rackId) return;
+      setSearchQuery("");
+      setSelectedCardId(null);
+      setStore({ ...current, activeRackId: rackId });
+      void patchActiveRack(rackId);
+    },
+    [setStore]
+  );
+
   const reloadStoreAndThumbs = useCallback(async () => {
     const loaded = await loadStore();
     let normalizedCards = loaded.cards;
@@ -310,15 +354,13 @@ export default function App() {
       normalizedCards = normalizeRackCards(normalizedCards, rack.id);
     }
     setStore({ ...loaded, cards: normalizedCards });
-    const imageFiles = normalizedCards
-      .map((c) => c.imageFile)
-      .filter((f): f is string => Boolean(f));
-    const [thumbUrls, origUrls] = await Promise.all([
-      resolveImageThumbUrls(imageFiles),
-      resolveImageOriginalUrls(imageFiles),
-    ]);
-    setImageCache(thumbUrls);
-    setOriginalImageCache(origUrls);
+    const activeImages = normalizedCards
+      .filter((c) => c.rackId === loaded.activeRackId && c.kind === "image" && c.imageFile)
+      .map((c) => c.imageFile as string);
+    if (activeImages.length > 0) {
+      const thumbUrls = await resolveImageThumbUrls(activeImages);
+      setImageCache((prev) => ({ ...prev, ...thumbUrls }));
+    }
   }, [setStore]);
 
   const rackActions = useRackActions({
@@ -330,40 +372,56 @@ export default function App() {
     showToast,
   });
 
-  // Initial load: settings, shortcut status, store + thumbnails, clipboard history
+  // Single-IPC startup bootstrap: settings + store + shortcut status + clipboard meta + active rack thumbs
   useEffect(() => {
     let mounted = true;
     void (async () => {
       try {
-        const loadedSettings = await getSettings();
-        if (mounted) setSettings(loadedSettings);
-      } catch {
-        // ignore
-      }
-      try {
-        const status = await getShortcutStatus();
-        if (mounted && !status.registered && status.error) {
-          showToast(status.error);
+        const boot = await bootstrapApp();
+        if (!mounted) return;
+        setSettings(boot.settings);
+        if (!boot.shortcutStatus.registered && boot.shortcutStatus.error) {
+          showToast(boot.shortcutStatus.error);
         }
-      } catch {
-        // ignore
-      }
-      try {
-        await reloadStoreAndThumbs();
+        let normalizedCards = boot.store.cards;
+        for (const rack of boot.store.racks) {
+          normalizedCards = normalizeRackCards(normalizedCards, rack.id);
+        }
+        setStore({ ...boot.store, cards: normalizedCards });
+        setClipboardHistoryMeta(boot.clipboardMeta);
+        if (Object.keys(boot.activeThumbPaths).length > 0) {
+          setImageCache(boot.activeThumbPaths);
+        }
       } catch (err) {
         if (mounted) showToast(err instanceof Error ? err.message : String(err));
-      }
-      try {
-        const meta = await getClipboardHistoryMeta();
-        if (mounted) setClipboardHistoryMeta(meta);
-      } catch {
-        // ignore
       }
     })();
     return () => {
       mounted = false;
     };
-  }, [reloadStoreAndThumbs, showToast]);
+  }, [setStore, showToast]);
+
+  // On-demand thumbnail resolution for newly visible racks / search results
+  const imageCacheRef = useRef(imageCache);
+  imageCacheRef.current = imageCache;
+  useEffect(() => {
+    const missing: string[] = [];
+    for (const card of visibleCards) {
+      if (card.kind === "image" && card.imageFile && !imageCacheRef.current[card.imageFile]) {
+        missing.push(card.imageFile);
+      }
+    }
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void resolveImageThumbUrls(missing).then((urls) => {
+      if (!cancelled && Object.keys(urls).length > 0) {
+        setImageCache((prev) => ({ ...prev, ...urls }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleCards]);
 
   useAsyncListener(
     () => listenClipboardHistoryMeta((meta) => setClipboardHistoryMeta(meta)),
@@ -539,12 +597,19 @@ export default function App() {
         return;
       }
 
+      if ((e.altKey || e.ctrlKey || e.metaKey) && ov === "none" && /^[1-9]$/.test(e.key)) {
+        const quickCard = visibleCardsRef.current[Number(e.key) - 1];
+        if (quickCard) {
+          e.preventDefault();
+          void actions.handleActivateCard(quickCard, e.shiftKey);
+        }
+        return;
+      }
+
       if (!isTyping && ov !== "editor" && ov !== "context-menu" && store && /^[1-9]$/.test(e.key)) {
         const targetRack = store.racks[Number(e.key) - 1];
         if (targetRack) {
-          setSearchQuery("");
-          setSelectedCardId(null);
-          persistStore((prev) => ({ ...prev, activeRackId: targetRack.id }));
+          selectRack(targetRack.id);
         }
         return;
       }
@@ -556,9 +621,7 @@ export default function App() {
           const curIdx = store.racks.findIndex((r) => r.id === activeRackIdRef.current);
           const step = e.shiftKey ? -1 : 1;
           const nextIdx = (curIdx + step + store.racks.length) % store.racks.length;
-          setSearchQuery("");
-          setSelectedCardId(null);
-          persistStore((prev) => ({ ...prev, activeRackId: store.racks[nextIdx].id }));
+          selectRack(store.racks[nextIdx].id);
           return;
         }
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "e" && selectedCardId) {
@@ -615,8 +678,8 @@ export default function App() {
     endCardDrag,
     expanded,
     overlayRef,
-    persistStore,
     searchQuery,
+    selectRack,
     selectedCardId,
     setOverlay,
     store,
@@ -751,13 +814,17 @@ export default function App() {
         (card.content.length > 60 || hasTemplateVariables(card.content));
       if (!isImageCard && !isLongText) return;
 
-      if (isImageCard && card.imageFile && !originalImageCache[card.imageFile]) {
+      if (isImageCard && card.imageFile) {
         const file = card.imageFile;
-        void resolveImageOriginalUrls([file]).then((urls) => {
-          if (urls[file]) {
-            setOriginalImageCache((prev) => ({ ...prev, ...urls }));
-          }
-        });
+        // Pre-decode RGBA in Rust LRU cache on hover so clicking copies in <2ms
+        prefetchImageCopy(file);
+        if (!originalImageCache[file]) {
+          void resolveImageOriginalUrls([file]).then((urls) => {
+            if (urls[file]) {
+              setOriginalImageCache((prev) => ({ ...prev, ...urls }));
+            }
+          });
+        }
       }
 
       const marginX = isImageCard ? 250 : 150;
@@ -848,17 +915,11 @@ export default function App() {
       const card = visibleCards[i];
       const baseCenterX = originX + lefts[i] + widths[i] / 2;
       const liveShiftX =
-        draggingCardId === card.id
-          ? dragOffsetX
-          : settleState?.id === card.id
-            ? settleState.x
-            : (previewShifts[card.id] ?? 0);
+        settleState?.id === card.id ? settleState.x : (previewShifts[card.id] ?? 0);
       const { y, angle } = sampleRopeAtX(baseCenterX + liveShiftX, stageWidth);
-      const lift = draggingCardId === card.id ? dragLift : 0;
-      const carried = liftFactor(lift);
       metrics[i - startIdx] = {
-        arcY: Number(((y - 6) * (1 - carried) + LIFTED_CARD_TOP_Y * carried).toFixed(1)),
-        arcAngle: Number((angle * (1 - carried)).toFixed(2)),
+        arcY: Number((y - 6).toFixed(1)),
+        arcAngle: Number(angle.toFixed(2)),
       };
     }
 
@@ -868,8 +929,6 @@ export default function App() {
     cardLayout,
     railScrollLeft,
     draggingCardId,
-    dragOffsetX,
-    dragLift,
     previewShifts,
     settleState,
     railWidth,
@@ -1044,10 +1103,7 @@ export default function App() {
                 }
               }}
               overlay={overlay}
-              onSelectRack={(rackId) => {
-                setSearchQuery("");
-                persistStore((prev) => ({ ...prev, activeRackId: rackId }));
-              }}
+              onSelectRack={selectRack}
               onRackContextMenu={(rack, e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -1116,11 +1172,13 @@ export default function App() {
                       />
                     )}
                     {(() => {
+                      const isSearching = Boolean(searchQuery.trim());
                       const renderedCards =
                         virtualWindow.endIdx >= virtualWindow.startIdx
                           ? visibleCards
                               .slice(virtualWindow.startIdx, virtualWindow.endIdx + 1)
                               .map((card, offset) => {
+                                const absIdx = virtualWindow.startIdx + offset;
                                 const metric = virtualWindow.metrics[offset] ?? {
                                   arcY: 66,
                                   arcAngle: 0,
@@ -1143,15 +1201,13 @@ export default function App() {
                                     isSelected={selectedCardId === card.id}
                                     isPathMissing={isPathMissing}
                                     isDragging={isCardDragging}
-                                    dragOffsetX={isCardDragging ? dragOffsetX : 0}
                                     shiftX={shiftX}
                                     snapX={isCardSettling}
                                     disableLayout={isDraggingCard || suppressLayout || virtualWindow.isVirtualized}
                                     isScrolling={isScrolling}
-                                    dragTilt={isCardDragging ? dragTilt : 0}
-                                    dragLift={isCardDragging ? dragLift : 0}
                                     arcY={metric.arcY}
                                     arcAngle={metric.arcAngle}
+                                    quickIndex={isSearching && absIdx < 9 ? absIdx + 1 : undefined}
                                     dragEnabled={dragEnabled}
                                     onCopy={handleCopyCard}
                                     onEdit={handleEditCard}

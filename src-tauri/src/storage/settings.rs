@@ -186,5 +186,6 @@ pub fn change_data_dir(
     settings.custom_data_dir = cleaned_new;
     let saved = save_settings_file(app, &settings)?;
     allow_images_asset_scope(app);
+    super::store::invalidate_store_cache(app);
     Ok(saved)
 }

@@ -34,16 +34,13 @@ interface HangingCardProps {
   isSelected?: boolean;
   isPathMissing?: boolean;
   isDragging: boolean;
-  dragOffsetX: number;
   shiftX?: number;
   snapX?: boolean;
   disableLayout?: boolean;
   isScrolling?: boolean;
-  dragTilt?: number;
-  // 0-1: how far the card is lifted off the rope while dragged; it grows slightly as it rises.
-  dragLift?: number;
   arcY: number;
   arcAngle: number;
+  quickIndex?: number;
   dragEnabled: boolean;
   onCopy: (card: CardItem, shiftKey?: boolean) => void;
   onEdit: (card: CardItem) => void;
@@ -140,15 +137,13 @@ export const HangingCard = memo(function HangingCard({
   isSelected = false,
   isPathMissing = false,
   isDragging,
-  dragOffsetX,
   shiftX = 0,
   snapX = false,
   disableLayout = false,
   isScrolling = false,
-  dragTilt = 0,
-  dragLift = 0,
   arcY,
   arcAngle,
+  quickIndex,
   dragEnabled,
   onCopy,
   onEdit,
@@ -162,9 +157,7 @@ export const HangingCard = memo(function HangingCard({
 }: HangingCardProps) {
   const [hovered, setHovered] = useState(false);
   const rawTilt = card.tilt ?? 0;
-  const baseTilt = Number(
-    Math.max(-8, Math.min(8, rawTilt * 0.35 + arcAngle * 0.25)).toFixed(2)
-  );
+  const baseTilt = Number(Math.max(-8, Math.min(8, rawTilt * 0.35)).toFixed(2));
   const isImage = card.kind === "image";
   const isFile = card.kind === "file";
   const isFolder = card.kind === "folder";
@@ -185,19 +178,19 @@ export const HangingCard = memo(function HangingCard({
             : `${card.title} · 单击复制 · 左右拖动排序`;
 
   const swayWeight = isImage ? 1.15 : isLink ? 0.96 : 1.0;
-  const targetX = isDragging ? dragOffsetX : shiftX;
+  const targetX = isDragging ? 0 : shiftX;
 
   return (
     <motion.div
       data-card-id={card.id}
       layout={disableLayout || isDragging || isScrolling ? false : "position"}
-      initial={isScrolling ? false : { opacity: 0, y: arcY - 10 }}
+      initial={isScrolling ? false : { opacity: 0, y: -10 }}
       animate={{
         opacity: 1,
         x: targetX,
-        y: arcY,
+        y: 0,
       }}
-      exit={{ opacity: 0, y: arcY + 12, transition: { duration: 0.14 } }}
+      exit={{ opacity: 0, y: 12, transition: { duration: 0.14 } }}
       transition={{
         x:
           isDragging || snapX || isScrolling
@@ -212,10 +205,14 @@ export const HangingCard = memo(function HangingCard({
         layout: { type: "spring", stiffness: 420, damping: 34, mass: 0.85 },
         default: { type: "spring", stiffness: 300, damping: 24, mass: 0.85 },
       }}
-      style={{
-        zIndex: isDragging ? 50 : hovered ? 25 : 10,
-        touchAction: "none",
-      }}
+      style={
+        {
+          zIndex: isDragging ? 50 : hovered ? 25 : 10,
+          touchAction: "none",
+          "--card-arc-y": `${arcY}px`,
+          "--card-arc-angle": `${arcAngle}deg`,
+        } as React.CSSProperties
+      }
       onPointerDown={(e) => onCardPointerDown(card, e)}
       onContextMenu={(e) => onCardContextMenu(card, e)}
       onMouseEnter={(e) => {
@@ -230,27 +227,35 @@ export const HangingCard = memo(function HangingCard({
         dragEnabled ? (isDragging ? "cursor-grabbing" : "cursor-grab") : "cursor-pointer"
       }`}
     >
+      {/* Zero-React-re-render GPU compositor layer for scroll catenary & drag translation */}
+      <div
+        className="card-arc-layer"
+        style={{
+          transform: "translate3d(var(--drag-x, 0px), var(--drag-y, var(--card-arc-y, 66px)), 0)",
+          willChange: isDragging || isScrolling ? "transform" : undefined,
+        }}
+      >
       {/* Rotation lives on a non-layout wrapper so Framer Motion never overrides transformOrigin */}
       <motion.div
         initial={isScrolling ? false : { rotate: baseTilt - 4.5, scale: 0.96 }}
         animate={{
           rotate: isDragging
-            ? Number((arcAngle * 0.3 + dragTilt).toFixed(2))
+            ? 0
             : isCopied
               ? baseTilt + 1.8
               : hovered
                 ? baseTilt + (baseTilt >= 0 ? 1.3 : -1.3)
                 : baseTilt,
-          scale: isDragging ? 1.025 + dragLift * 0.03 : isCopied ? 0.975 : 1,
+          scale: isDragging ? 1 : isCopied ? 0.975 : 1,
         }}
         exit={{ scale: 0.95, transition: { duration: 0.14 } }}
         transition={{
-          rotate: isDragging
-            ? { type: "spring", stiffness: 280, damping: 18, mass: 0.7 }
-            : isScrolling && !hovered && !isCopied
-              ? { duration: 0 }
-              : { type: "spring", stiffness: 240, damping: 20, mass: 0.9 },
-          scale: { type: "spring", stiffness: 320, damping: 24, mass: 0.8 },
+          rotate: isDragging || (isScrolling && !hovered && !isCopied)
+            ? { duration: 0 }
+            : { type: "spring", stiffness: 240, damping: 20, mass: 0.9 },
+          scale: isDragging
+            ? { duration: 0 }
+            : { type: "spring", stiffness: 320, damping: 24, mass: 0.8 },
         }}
         style={{ transformOrigin: "50% 6px" }}
       >
@@ -261,8 +266,8 @@ export const HangingCard = memo(function HangingCard({
             "--sway-weight": swayWeight,
             transformOrigin: "50% 6px",
             transform: isDragging
-              ? "none"
-              : "rotate(calc(var(--rail-sway, 0deg) * var(--sway-weight, 1)))",
+              ? "rotate(var(--drag-tilt, 0deg)) scale(var(--drag-scale, 1.025))"
+              : "rotate(calc(var(--rail-sway, 0deg) * var(--sway-weight, 1) + var(--card-arc-angle, 0deg) * 0.25))",
           } as React.CSSProperties
         }
       >
@@ -304,6 +309,16 @@ export const HangingCard = memo(function HangingCard({
               : "border-hairline hover:border-hairline"
         }`}
       >
+        {/* Subtle quick-paste index badge (Alt+1..9 / Ctrl+1..9) */}
+        {quickIndex !== undefined && quickIndex >= 1 && quickIndex <= 9 && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-[4px] bg-paper/90 border border-hairline text-[9.5px] font-mono font-semibold text-ink-muted shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
+          >
+            {quickIndex}
+          </span>
+        )}
+
         {/* Quiet hover micro-actions */}
         <div
           className={`absolute top-2 right-2 z-10 flex items-center gap-0.5 rounded-[7px] bg-paper backdrop-blur-md border border-hairline p-0.5 shadow-[0_2px_8px_rgba(28,27,24,0.08)] transition-all duration-150 ${
@@ -598,6 +613,7 @@ export const HangingCard = memo(function HangingCard({
       </div>
       </div>
       </motion.div>
+      </div>
     </motion.div>
   );
 });

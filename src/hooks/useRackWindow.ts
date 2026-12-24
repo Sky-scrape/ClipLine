@@ -100,14 +100,15 @@ export function useRackWindow({
     clearTimers();
     if (expandedRef.current) return;
     const token = ++transitionTokenRef.current;
-    if (handleVisibleRef.current) {
+    const isHiddenHandle = settings.handlePosition === "hidden";
+
+    // Zero-resize fast path: when handle is hidden, there is no handle frame to clear
+    if (!isHiddenHandle && handleVisibleRef.current) {
       setHandleVisible(false);
-      // Let WebView2 swap a clean transparent frame before SetWindowPos shifts the HWND left
-      await new Promise<void>((resolve) =>
-        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
-      );
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
       if (token !== transitionTokenRef.current) return;
     }
+
     const expandRes = await setRackExpanded(true);
     if (token !== transitionTokenRef.current) return;
     setStageWidth(expandRes.width);
@@ -115,7 +116,7 @@ export function useRackWindow({
     setForegroundProcess(fgProc);
     onExpandedRef.current?.(fgProc);
 
-    // Wait until WebView2 actually commits the expanded viewport width (prevents left-jump snap)
+    // Wait only if WebView2 viewport actually needs to grow (skipped completely in zero-resize mode)
     const targetW = Math.floor(expandRes.width) - 4;
     if (window.innerWidth < targetW) {
       await new Promise<void>((resolve) => {
@@ -130,17 +131,15 @@ export function useRackWindow({
         const onResize = () => {
           if (window.innerWidth >= targetW) finish();
         };
-        const fallbackTimer = window.setTimeout(finish, 80);
+        const fallbackTimer = window.setTimeout(finish, 50);
         window.addEventListener("resize", onResize);
         if (window.innerWidth >= targetW) finish();
       });
-    } else {
-      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
     }
     if (token !== transitionTokenRef.current) return;
     setPointerLeft(false);
     setExpanded(true);
-  }, [clearTimers]);
+  }, [clearTimers, settings.handlePosition]);
 
   const closeRack = useCallback(async () => {
     clearTimers();

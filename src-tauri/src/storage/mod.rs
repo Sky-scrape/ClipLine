@@ -12,8 +12,12 @@ pub use media::{
 };
 pub use settings::{
     allow_images_asset_scope, change_data_dir, images_dir, load_settings, save_settings_file,
+    thumbs_dir,
 };
-pub use store::{cleanup_orphaned_files, load_store, save_store, start_store_watcher};
+pub use store::{
+    cleanup_orphaned_files, load_store, patch_active_rack, save_store, start_store_saver,
+    start_store_watcher,
+};
 
 use std::collections::hash_map::RandomState;
 use std::fs;
@@ -25,6 +29,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const STORE_FILENAME: &str = "rack_data.json";
 pub(crate) const STORE_TMP_FILENAME: &str = "rack_data.json.tmp";
+pub(crate) const UI_STATE_FILENAME: &str = "ui_state.json";
+pub(crate) const UI_STATE_TMP_FILENAME: &str = "ui_state.json.tmp";
 pub(crate) const SETTINGS_FILENAME: &str = "settings.json";
 pub(crate) const SETTINGS_TMP_FILENAME: &str = "settings.json.tmp";
 

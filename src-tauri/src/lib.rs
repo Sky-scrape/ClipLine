@@ -8,10 +8,12 @@ mod window;
 
 use models::AppState;
 #[cfg(not(target_os = "macos"))]
+use tauri::menu::{Menu, MenuItem};
+#[cfg(not(target_os = "macos"))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 #[cfg(target_os = "macos")]
-use tauri::{Emitter, Listener};
-use tauri::Manager;
+use tauri::Listener;
+use tauri::{Emitter, Manager};
 use tauri_plugin_autostart::MacosLauncher;
 
 #[cfg(debug_assertions)]
@@ -50,15 +52,25 @@ pub fn run() {
             let settings = storage::load_settings(&app_handle).unwrap_or_default();
             storage::allow_images_asset_scope(&app_handle);
 
-            // Cleanup unreferenced images/files on startup (skips safely if store is corrupted)
-            let _ = storage::cleanup_orphaned_files(&app_handle);
+            // Start coalescing background workers before listeners
+            storage::start_store_saver(app_handle.clone());
+            clipboard::start_clipboard_worker(app_handle.clone());
+
+            // Defer orphan cleanup by 5s on a background thread so cold start is zero-disk-scan
+            let cleanup_app = app_handle.clone();
+            std::thread::Builder::new()
+                .name("clipline-orphan-cleanup".to_string())
+                .spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    let _ = storage::cleanup_orphaned_files(&cleanup_app);
+                })
+                .ok();
 
             if let Some(win) = app.get_webview_window("main") {
                 let _ = window::apply_collapsed_window_state(&win, &settings.handle_position);
                 let _ = window::set_window_focusable(&app_handle, &win, false);
                 platform::install_syskey_filter(app_handle.clone(), &win);
             }
-
 
             // Start OS-level fullscreen, clipboard & external store-file listeners
             platform::start_fullscreen_listener(app_handle.clone());
@@ -84,28 +96,38 @@ pub fn run() {
                 }
             }
 
-            // Windows / Linux: keep the existing system tray and custom styled menu window.
+            // Windows / Linux: native OS tray menu (zero extra WebView2 process, zero polling thread).
             #[cfg(not(target_os = "macos"))]
             {
+                let toggle_item =
+                    MenuItem::with_id(app, "toggle", "展开 / 收起挂架", true, None::<&str>)?;
+                let settings_item =
+                    MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
+                let quit_item =
+                    MenuItem::with_id(app, "quit", "退出 ClipLine", true, None::<&str>)?;
+                let tray_menu = Menu::with_items(app, &[&toggle_item, &settings_item, &quit_item])?;
+
                 let mut tray_builder = TrayIconBuilder::new()
                     .tooltip(format!("{APP_DISPLAY_NAME} · {shortcut_label} 呼出"))
-                    .on_tray_icon_event(|tray, event| match event {
-                        TrayIconEvent::Click {
+                    .menu(&tray_menu)
+                    .show_menu_on_left_click(false)
+                    .on_menu_event(|app, event| match event.id().as_ref() {
+                        "toggle" => window::trigger_toggle_rack(app),
+                        "settings" => {
+                            let _ = app.emit("open-settings", ());
+                        }
+                        "quit" => app.exit(0),
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click {
                             button: MouseButton::Left,
                             button_state: MouseButtonState::Up,
                             ..
-                        } => {
+                        } = event
+                        {
                             window::trigger_toggle_rack(tray.app_handle());
                         }
-                        TrayIconEvent::Click {
-                            button: MouseButton::Right,
-                            button_state: MouseButtonState::Up,
-                            rect,
-                            ..
-                        } => {
-                            let _ = window::show_tray_menu(tray.app_handle(), &rect);
-                        }
-                        _ => {}
                     });
 
                 if let Some(icon) = app.default_window_icon() {
@@ -160,8 +182,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::bootstrap_app,
             commands::load_store,
             commands::save_store,
+            commands::patch_active_rack,
+            commands::prefetch_image_copy,
             commands::copy_text,
             commands::copy_image,
             commands::copy_file,
@@ -183,8 +208,6 @@ pub fn run() {
             commands::set_rack_expanded,
             commands::set_window_focusable,
             commands::set_shortcut_recording,
-            commands::tray_menu_action,
-            commands::hide_tray_menu,
             commands::is_fullscreen_app_active,
             commands::get_shortcut_status,
             commands::get_settings,
