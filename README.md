@@ -11,7 +11,7 @@
   <a href="https://github.com/Sky-scrape/ClipLine/releases"><img alt="Version" src="https://img.shields.io/github/v/release/Sky-scrape/ClipLine?style=flat-square&color=2C4A63" /></a>
   <a href="./LICENSE"><img alt="License" src="https://img.shields.io/github/license/Sky-scrape/ClipLine?style=flat-square&color=8A6D53" /></a>
   <a href="https://github.com/Sky-scrape/ClipLine/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Sky-scrape/ClipLine/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-5D7A68?style=flat-square" />
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%20(Beta)-5D7A68?style=flat-square" />
   <img alt="Tauri" src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&logo=tauri&logoColor=white" />
   <img alt="React" src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=0B1F2A" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-stable-CE422B?style=flat-square&logo=rust&logoColor=white" />
@@ -49,6 +49,8 @@
 <div align="center">
 
 [![Download for Windows](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-Windows%2010%20%2F%2011-2C4A63?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Sky-scrape/ClipLine/releases/latest)
+&nbsp;
+[![Download for macOS (Beta)](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-macOS%2012%2B%20(Beta)-5D7A68?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Sky-scrape/ClipLine/releases/latest)
 
 </div>
 
@@ -95,7 +97,7 @@
 
 ### 隐私、同步与质感
 
-- **待晾晒区（临时剪贴板历史）**：Windows 下通过 `AddClipboardFormatListener` 在内存中捕获最近 15 条文本 / 图片（**不落盘**、防自循环），支持单条删除、图片悬停放大、一键直贴或夹上当前挂绳。
+- **待晾晒区（临时剪贴板历史）**：内存中捕获最近 15 条文本 / 图片（**不落盘**、防自循环），支持单条删除、高清图片悬停预览（最高 `960px` `CatmullRom` + JPEG Q92，自动避开视口边缘）、一键直贴或夹上当前挂绳。
 - **单卡隐私遮罩**：可为敏感卡片开启模糊遮罩，防投屏 / 录屏泄密，点击仍可正常复制 / 直贴；已遮罩卡片不会触发悬停预览。
 - **定时摘下（临时夹子）**：支持设置 1 小时后、今日 23:59 或 24 小时后自动清理过期卡片。
 - **物理微动效与轻触音效**：卡片挂载与悬停具备以夹子为支点的弹簧摆动反馈，可选 Web Audio API 合成木夹 / 黄铜夹轻触音效。
@@ -217,7 +219,7 @@ npm run tauri:build:portable
 <details>
 <summary><b>支持 macOS / Linux 吗？</b></summary>
 
-目前仅 Windows 10 / 11 提供完整原生体验；macOS / Linux 可运行基础降级版本，欢迎参与适配贡献。
+Windows 10 / 11 提供完整原生体验。**macOS 12.0+（实验性支持 / Beta）** 已从 `v0.2` 起提供 Apple Silicon（`aarch64.dmg`）与 Intel（`x64.dmg`）安装包，支持原生剪贴板、Finder 定位、焦点归还、菜单栏/刘海屏避让与 `⌘V` 自动粘贴（需在「系统设置 → 隐私与安全性 → 辅助功能」授权；若提示未验证开发者，可执行 `xattr -cr /Applications/ClipLine.app`）。Linux 目前仅提供基础降级支持。
 
 </details>
 
@@ -285,8 +287,9 @@ ClipLine/
         ├── window.rs               # 多屏/高 DPI 定位、焦点管理与自动粘贴调度
         ├── commands.rs             # #[tauri::command] 导出
         └── platform/
-            ├── mod.rs              # 跨平台抽象与非 Windows fallback
-            └── windows.rs          # Windows API 封装（焦点/SendInput/Hook/剪贴板监听）
+            ├── mod.rs              # 跨平台抽象与 Linux fallback
+            ├── windows.rs          # Windows API 封装（焦点/SendInput/Hook/剪贴板监听）
+            └── macos.rs            # macOS 原生封装（NSPasteboard/Finder/焦点/CGEvent）
 ```
 
 </details>

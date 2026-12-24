@@ -11,7 +11,7 @@ A lightweight top-of-screen rack for your text, links, images, files and folders
   <a href="https://github.com/Sky-scrape/ClipLine/releases"><img alt="Version" src="https://img.shields.io/github/v/release/Sky-scrape/ClipLine?style=flat-square&color=2C4A63" /></a>
   <a href="./LICENSE"><img alt="License" src="https://img.shields.io/github/license/Sky-scrape/ClipLine?style=flat-square&color=8A6D53" /></a>
   <a href="https://github.com/Sky-scrape/ClipLine/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Sky-scrape/ClipLine/actions/workflows/ci.yml/badge.svg?branch=main" /></a>
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-5D7A68?style=flat-square" />
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%20(Beta)-5D7A68?style=flat-square" />
   <img alt="Tauri" src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&logo=tauri&logoColor=white" />
   <img alt="React" src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=0B1F2A" />
   <img alt="Rust" src="https://img.shields.io/badge/Rust-stable-CE422B?style=flat-square&logo=rust&logoColor=white" />
@@ -49,6 +49,8 @@ Clipboard history keeps piling up. The things you actually reuse every day get b
 <div align="center">
 
 [![Download for Windows](https://img.shields.io/badge/Download-Windows%2010%20%2F%2011-2C4A63?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Sky-scrape/ClipLine/releases/latest)
+&nbsp;
+[![Download for macOS (Beta)](https://img.shields.io/badge/Download-macOS%2012%2B%20(Beta)-5D7A68?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Sky-scrape/ClipLine/releases/latest)
 
 </div>
 
@@ -95,7 +97,7 @@ Because this open-source project is not yet signed with a commercial code-signin
 
 ### Privacy, sync & polish
 
-- **Clipboard history popover**: On Windows, `AddClipboardFormatListener` keeps the latest 15 text / image items **in memory only** (never written to disk, loop-proof), with per-item delete, image preview, one-click paste or promote-to-rack.
+- **Clipboard history popover**: Keeps the latest 15 text / image items **in memory only** (never written to disk, loop-proof), with per-item delete, high-res hover image preview (up to `960px` `CatmullRom` + JPEG Q92, smart viewport placement), one-click paste or promote-to-rack.
 - **Per-card privacy mask**: Blur sensitive cards during screen sharing or recording while keeping copy / paste functional; masked cards never trigger hover previews.
 - **Expiring clips**: Auto-remove temporary cards after 1 hour, end of day, or 24 hours.
 - **Physical micro-motion & clip sounds**: Spring-sway feedback pivoting at the clothespin, with optional Web Audio–synthesized wood / brass clip sounds.
@@ -214,7 +216,7 @@ The project does not have a commercial code-signing certificate yet. After verif
 <details>
 <summary><b>Does it support macOS / Linux?</b></summary>
 
-Windows 10 / 11 has the full native experience. macOS and Linux run with basic fallback behavior; contributions are welcome.
+Windows 10 / 11 has the full native experience. **macOS 12.0+ (experimental Beta)** ships `aarch64.dmg` (Apple Silicon) and `x64.dmg` (Intel) builds starting from `v0.2`, including native pasteboard, Finder reveal, focus restoration, menu-bar/notch avoidance, and `⌘V` auto-paste (requires Accessibility permission; if Gatekeeper blocks first launch, run `xattr -cr /Applications/ClipLine.app`). Linux currently runs with basic fallback behavior.
 
 </details>
 
