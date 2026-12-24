@@ -81,7 +81,7 @@ interface ContextMenuProps {
   onPointerLeave?: () => void;
 }
 
-const MARGIN = 10;
+const MARGIN = 8;
 
 export function ContextMenu({
   menu,
@@ -167,9 +167,9 @@ export function ContextMenu({
   };
 
   const itemClass =
-    "w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-[6px] text-[12px] text-ink hover:bg-hover-tint transition-colors text-left";
+    "w-full flex items-center justify-between gap-3 px-2.5 py-[5px] rounded-[6px] text-[12px] leading-[1.3] text-ink hover:bg-hover-tint transition-colors text-left";
   const dangerItemClass =
-    "w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-[6px] text-[12px] text-danger hover:bg-danger/10 transition-colors text-left";
+    "w-full flex items-center justify-between gap-3 px-2.5 py-[5px] rounded-[6px] text-[12px] leading-[1.3] text-danger hover:bg-danger/10 transition-colors text-left";
 
   const otherRacks =
     menu.kind === "card" ? racks.filter((r) => r.id !== menu.card.rackId) : [];
@@ -229,7 +229,7 @@ export function ContextMenu({
                   <span>重新定位文件夹</span>
                 </span>
               </button>
-              <div className="my-1 h-px bg-hover-tint" />
+              <div className="my-0.5 h-px bg-hover-tint" />
             </>
           ) : menu.card.kind === "file" ? (
             <>
@@ -301,7 +301,7 @@ export function ContextMenu({
                   <span>重新定位文件</span>
                 </span>
               </button>
-              <div className="my-1 h-px bg-hover-tint" />
+              <div className="my-0.5 h-px bg-hover-tint" />
             </>
           ) : menu.card.kind === "link" ? (
             <>
@@ -327,7 +327,7 @@ export function ContextMenu({
                   <span>复制链接</span>
                 </span>
               </button>
-              <div className="my-1 h-px bg-hover-tint" />
+              <div className="my-0.5 h-px bg-hover-tint" />
             </>
           ) : (
             <>
@@ -508,7 +508,7 @@ export function ContextMenu({
             </div>
           )}
 
-          <div className="my-1 h-px bg-hover-tint" />
+          <div className="my-0.5 h-px bg-hover-tint" />
 
           <button
             type="button"
@@ -587,7 +587,7 @@ export function ContextMenu({
 
           {racks.length > 1 && (
             <>
-              <div className="my-1 h-px bg-hover-tint" />
+              <div className="my-0.5 h-px bg-hover-tint" />
               <button
                 type="button"
                 role="menuitem"
@@ -643,7 +643,7 @@ export function ContextMenu({
             </span>
           </button>
 
-          <div className="my-1 h-px bg-hover-tint" />
+          <div className="my-0.5 h-px bg-hover-tint" />
 
           <button
             type="button"
