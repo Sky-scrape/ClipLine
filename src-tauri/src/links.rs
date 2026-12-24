@@ -109,6 +109,76 @@ pub fn is_newer_version(latest: &str, current: &str) -> bool {
     parse_semver_tuple(latest) > parse_semver_tuple(current)
 }
 
+fn extract_release_tag_from_location(location: &str) -> Option<String> {
+    let (_, after) = location.split_once("/releases/tag/")?;
+    let raw_tag = after
+        .split(['?', '#', '/'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_start_matches(['v', 'V']);
+    if raw_tag.is_empty() {
+        None
+    } else {
+        Some(raw_tag.to_string())
+    }
+}
+
+fn check_for_updates_via_redirect(
+    current_version: &str,
+    releases_page: &str,
+) -> Result<UpdateCheckResult, String> {
+    let latest_url = format!("{releases_page}/latest");
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(6))
+        .redirects(0)
+        .build();
+
+    match agent
+        .get(&latest_url)
+        .set("User-Agent", &format!("ClipLine/{current_version}"))
+        .call()
+    {
+        Ok(resp) => {
+            if let Some(location) = resp.header("location") {
+                if let Some(tag) = extract_release_tag_from_location(location) {
+                    let has_update = is_newer_version(&tag, current_version);
+                    let release_url = if is_valid_http_url(location) {
+                        location.to_string()
+                    } else {
+                        format!("{releases_page}/tag/v{tag}")
+                    };
+                    return Ok(UpdateCheckResult {
+                        current_version: current_version.to_string(),
+                        latest_version: Some(tag),
+                        has_update,
+                        release_url,
+                        release_notes: None,
+                    });
+                }
+                if location.trim_end_matches('/').ends_with("/releases") {
+                    return Ok(UpdateCheckResult {
+                        current_version: current_version.to_string(),
+                        latest_version: None,
+                        has_update: false,
+                        release_url: releases_page.to_string(),
+                        release_notes: None,
+                    });
+                }
+            }
+            Err("GitHub API 请求受限，请稍后再试".to_string())
+        }
+        Err(ureq::Error::Status(404, _)) => Ok(UpdateCheckResult {
+            current_version: current_version.to_string(),
+            latest_version: None,
+            has_update: false,
+            release_url: releases_page.to_string(),
+            release_notes: None,
+        }),
+        Err(_) => Err("GitHub API 请求受限，请稍后再试".to_string()),
+    }
+}
+
 pub fn check_for_updates(current_version: &str) -> Result<UpdateCheckResult, String> {
     let releases_page = format!("https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases");
     let api_url = format!(
@@ -167,7 +237,9 @@ pub fn check_for_updates(current_version: &str) -> Result<UpdateCheckResult, Str
             release_url: releases_page,
             release_notes: None,
         }),
-        Err(ureq::Error::Status(403, _)) => Err("GitHub API 请求受限，请稍后再试".to_string()),
+        Err(ureq::Error::Status(403, _)) | Err(ureq::Error::Status(429, _)) => {
+            check_for_updates_via_redirect(current_version, &releases_page)
+        }
         Err(_) => Err("连接 GitHub 失败，请检查网络后重试".to_string()),
     }
 }
@@ -209,5 +281,25 @@ mod tests {
         assert!(is_newer_version("1.0.0", "0.9.9"));
         assert!(!is_newer_version("v0.1.0", "0.1.0"));
         assert!(!is_newer_version("0.0.9", "0.1.0"));
+    }
+
+    #[test]
+    fn extracts_release_tag_from_redirect_location() {
+        assert_eq!(
+            extract_release_tag_from_location(
+                "https://github.com/Sky-scrape/ClipLine/releases/tag/v0.2.1"
+            ),
+            Some("0.2.1".to_string())
+        );
+        assert_eq!(
+            extract_release_tag_from_location(
+                "https://github.com/Sky-scrape/ClipLine/releases/tag/V1.0.0?ref=latest"
+            ),
+            Some("1.0.0".to_string())
+        );
+        assert_eq!(
+            extract_release_tag_from_location("https://github.com/Sky-scrape/ClipLine/releases"),
+            None
+        );
     }
 }

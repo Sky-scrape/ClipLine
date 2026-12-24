@@ -1,6 +1,6 @@
 [package]
 name = "clipline"
-version = "0.1.0"
+version = "0.2.0"
 description = "ClipLine - 轻量化桌面顶部图文常驻挂架"
 authors = ["Sky-scrape"]
 license = "MIT"

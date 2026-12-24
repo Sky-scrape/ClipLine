@@ -20,8 +20,8 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager};
 
 const MAX_HISTORY_ITEMS: usize = 15;
-const HISTORY_PREVIEW_MAX_SIDE: u32 = 240;
-const HISTORY_PREVIEW_JPEG_QUALITY: u8 = 82;
+const HISTORY_PREVIEW_MAX_SIDE: u32 = 960;
+const HISTORY_PREVIEW_JPEG_QUALITY: u8 = 92;
 
 fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
     for &b in bytes {
@@ -78,7 +78,7 @@ fn build_preview_data_url(png_bytes: &[u8]) -> Option<String> {
         img.resize(
             HISTORY_PREVIEW_MAX_SIDE,
             HISTORY_PREVIEW_MAX_SIDE,
-            FilterType::Triangle,
+            FilterType::CatmullRom,
         )
     } else {
         img

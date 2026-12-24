@@ -2,7 +2,25 @@
 
 本文件记录 ClipLine 的所有重要变更。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/) 规范。
 
-## [0.1.0] - 2026-12-21
+## [0.2] - 2026-12-24
+
+### Added
+- **macOS 支持（实验性 / Beta）**
+  - 新增 macOS 平台适配层（原生剪贴板、Finder 定位、焦点归还、`visibleFrame` 菜单栏/刘海屏避让与 `CGEvent` `⌘V` 自动粘贴）及界面快捷键标签适配。
+  - 新增双平台 CI 与 Release 自动构建流程，提供 Apple Silicon（`aarch64.dmg`）与 Intel（`x64.dmg`）安装包。
+- **更新检查与稳定性**
+  - 在 GitHub API 触发限流（`403` / `429`）时自动降级为通过 `/releases/latest` 重定向解析最新版本。
+
+### Changed
+- **剪贴板历史图片预览升级**
+  - 历史图片预览图最高分辨率由 `240px`（`Triangle` / JPEG Q82）提升至 `960px`（`CatmullRom` / JPEG Q92）。
+  - 悬浮预览改为 Portal 渲染并根据视口空间自动选择左侧或右侧展开，显著提升大图清晰度与防遮挡效果。
+- **托盘菜单与构建优化**
+  - 优化自绘纸感托盘菜单的间距、边框、快捷键 `<kbd>` 样式与悬停强调色。
+  - 统一开发版应用标识为 `com.clipline.desktop.dev`（同步更新 `start-dev.bat`）。
+  - 在 Vite 构建配置中添加 `manualChunks` 分包（`react-vendor`、`motion-vendor`、`icons-vendor`）。
+
+## [0.1] - 2026-12-21
 
 ### Added
 - **桌面顶部常驻与无感交互**

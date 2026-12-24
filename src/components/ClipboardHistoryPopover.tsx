@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { History, Paperclip, Trash2, X } from "lucide-react";
 import type { ClipboardHistoryItem } from "../types";
@@ -27,7 +28,36 @@ export function ClipboardHistoryPopover({
   onPromoteItem,
 }: ClipboardHistoryPopoverProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const [hoveredImageUrl, setHoveredImageUrl] = useState<string | null>(null);
+  const [previewBox, setPreviewBox] = useState<{
+    top: number;
+    left?: number;
+    right?: number;
+    maxWidth: number;
+    maxHeight: number;
+  } | null>(null);
+
+  const updatePreviewPosition = () => {
+    const el = popoverRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const gap = 8;
+    const edgePad = 12;
+    const spaceLeft = rect.left - gap - edgePad;
+    const spaceRight = window.innerWidth - rect.right - gap - edgePad;
+    const placeRight = spaceRight >= spaceLeft;
+    const availW = placeRight ? spaceRight : spaceLeft;
+    const top = Math.max(edgePad, Math.min(rect.top, window.innerHeight - 140));
+    const maxHeight = Math.max(120, window.innerHeight - top - edgePad);
+    const maxWidth = Math.max(180, Math.min(540, availW));
+
+    setPreviewBox(
+      placeRight
+        ? { top, left: rect.right + gap, maxWidth, maxHeight }
+        : { top, right: window.innerWidth - rect.left + gap, maxWidth, maxHeight }
+    );
+  };
 
   useEffect(() => {
     if (!open) {
@@ -64,6 +94,7 @@ export function ClipboardHistoryPopover({
       <AnimatePresence>
         {open && (
           <motion.div
+            ref={popoverRef}
             initial={{ opacity: 0, y: -4, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -3, scale: 0.97 }}
@@ -96,11 +127,14 @@ export function ClipboardHistoryPopover({
                     key={item.id}
                     className="group/hist flex items-center gap-2 px-2 py-1.5 rounded-[7px] hover:bg-hover-tint transition-colors cursor-pointer"
                     onClick={() => onCopyItem(item)}
-                    onMouseEnter={() =>
-                      setHoveredImageUrl(
-                        item.kind === "image" && item.imageDataUrl ? item.imageDataUrl : null
-                      )
-                    }
+                    onMouseEnter={() => {
+                      if (item.kind === "image" && item.imageDataUrl) {
+                        updatePreviewPosition();
+                        setHoveredImageUrl(item.imageDataUrl);
+                      } else {
+                        setHoveredImageUrl(null);
+                      }
+                    }}
                   >
                     {item.kind === "image" && item.imageDataUrl ? (
                       <img
@@ -141,23 +175,37 @@ export function ClipboardHistoryPopover({
               )}
             </div>
 
-            <AnimatePresence>
-              {hoveredImageUrl && (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.96 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.96 }}
-                  transition={{ duration: 0.1 }}
-                  className="pointer-events-none absolute right-full top-0 mr-2 p-1.5 rounded-[10px] border border-hairline bg-paper shadow-[0_14px_32px_-8px_rgba(24,22,18,0.32)] z-[70]"
-                >
-                  <img
-                    src={hoveredImageUrl}
-                    alt="剪贴板图片预览"
-                    className="max-w-[220px] max-h-[180px] rounded-[6px] object-contain block"
-                  />
-                </motion.div>
-              )}
-            </AnimatePresence>
+            {createPortal(
+              <AnimatePresence>
+                {hoveredImageUrl && previewBox && (
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.96 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.96 }}
+                    transition={{ duration: 0.1 }}
+                    style={{
+                      top: previewBox.top,
+                      left: previewBox.left,
+                      right: previewBox.right,
+                      maxWidth: previewBox.maxWidth,
+                      maxHeight: previewBox.maxHeight,
+                    }}
+                    className="pointer-events-none fixed p-1.5 rounded-[10px] border border-hairline bg-paper shadow-[0_14px_32px_-8px_rgba(24,22,18,0.32)] z-[70]"
+                  >
+                    <img
+                      src={hoveredImageUrl}
+                      alt="剪贴板图片预览"
+                      style={{
+                        maxWidth: previewBox.maxWidth - 14,
+                        maxHeight: previewBox.maxHeight - 14,
+                      }}
+                      className="rounded-[6px] object-contain block"
+                    />
+                  </motion.div>
+                )}
+              </AnimatePresence>,
+              document.body
+            )}
           </motion.div>
         )}
       </AnimatePresence>
