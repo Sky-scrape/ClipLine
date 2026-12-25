@@ -1,6 +1,10 @@
 #[cfg(windows)]
+mod tray_menu;
+#[cfg(windows)]
 mod windows;
 
+#[cfg(windows)]
+pub use tray_menu::{show_native_tray_menu, TrayMenuAction};
 #[cfg(windows)]
 pub use windows::*;
 

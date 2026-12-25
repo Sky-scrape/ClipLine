@@ -7,7 +7,7 @@ mod storage;
 mod window;
 
 use models::AppState;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(windows)))]
 use tauri::menu::{Menu, MenuItem};
 #[cfg(not(target_os = "macos"))]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -96,8 +96,54 @@ pub fn run() {
                 }
             }
 
-            // Windows / Linux: native OS tray menu (zero extra WebView2 process, zero polling thread).
-            #[cfg(not(target_os = "macos"))]
+            // Windows: custom-drawn native Win32 popup menu (zero WebView2 process, zero idle threads).
+            #[cfg(windows)]
+            {
+                let mut tray_builder = TrayIconBuilder::new()
+                    .tooltip(format!("{APP_DISPLAY_NAME} · {shortcut_label} 呼出"))
+                    .show_menu_on_left_click(false)
+                    .on_tray_icon_event(|tray, event| match event {
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } => {
+                            window::trigger_toggle_rack(tray.app_handle());
+                        }
+                        TrayIconEvent::Click {
+                            button: MouseButton::Right,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } => {
+                            let app = tray.app_handle().clone();
+                            let settings = storage::load_settings(&app).unwrap_or_default();
+                            platform::show_native_tray_menu(
+                                app,
+                                settings.shortcut,
+                                settings.theme,
+                                |app, action| match action {
+                                    platform::TrayMenuAction::Toggle => {
+                                        window::trigger_toggle_rack(app);
+                                    }
+                                    platform::TrayMenuAction::Settings => {
+                                        let _ = app.emit("open-settings", ());
+                                    }
+                                    platform::TrayMenuAction::Quit => app.exit(0),
+                                },
+                            );
+                        }
+                        _ => {}
+                    });
+
+                if let Some(icon) = app.default_window_icon() {
+                    tray_builder = tray_builder.icon(icon.clone());
+                }
+
+                let _ = tray_builder.build(app);
+            }
+
+            // Linux: native OS tray menu (zero extra WebView process, zero polling thread).
+            #[cfg(all(not(target_os = "macos"), not(windows)))]
             {
                 let toggle_item =
                     MenuItem::with_id(app, "toggle", "展开 / 收起挂架", true, None::<&str>)?;
