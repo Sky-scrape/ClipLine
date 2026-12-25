@@ -192,7 +192,7 @@ export function ContextMenu({
       onPointerDown={(e) => e.stopPropagation()}
       onMouseEnter={onPointerEnter}
       onMouseLeave={onPointerLeave}
-      className="fixed z-[70] min-w-[172px] rounded-[10px] border border-hairline bg-paper backdrop-blur-xl p-1 shadow-[0_14px_32px_-10px_rgba(24,22,18,0.24),0_2px_8px_-2px_rgba(24,22,18,0.1)] select-none"
+      className="fixed z-[70] min-w-[172px] rounded-[10px] border border-hairline bg-paper p-1 select-none"
     >
       {menu.kind === "card" && (
         <>
@@ -440,7 +440,7 @@ export function ContextMenu({
               <div
                 className={`absolute ${
                   submenuFlipUp ? "bottom-[-4px]" : "top-[-4px]"
-                } min-w-[136px] max-h-[calc(100vh-16px)] overflow-y-auto no-scrollbar rounded-[10px] border border-hairline bg-paper backdrop-blur-xl p-1 shadow-[0_12px_28px_-10px_rgba(24,22,18,0.22),0_2px_6px_-2px_rgba(24,22,18,0.08)] ${
+                } min-w-[136px] max-h-[calc(100vh-16px)] overflow-y-auto no-scrollbar rounded-[10px] border border-hairline bg-paper p-1 ${
                   submenuFlipLeft ? "right-full mr-1" : "left-full ml-1"
                 }`}
               >
@@ -494,7 +494,7 @@ export function ContextMenu({
                 <div
                   className={`absolute ${
                     submenuFlipUp ? "bottom-[-4px]" : "top-[-4px]"
-                  } min-w-[132px] max-h-[calc(100vh-16px)] overflow-y-auto no-scrollbar rounded-[10px] border border-hairline bg-paper backdrop-blur-xl p-1 shadow-[0_12px_28px_-10px_rgba(24,22,18,0.22),0_2px_6px_-2px_rgba(24,22,18,0.08)] ${
+                  } min-w-[132px] max-h-[calc(100vh-16px)] overflow-y-auto no-scrollbar rounded-[10px] border border-hairline bg-paper p-1 ${
                     submenuFlipLeft ? "right-full mr-1" : "left-full ml-1"
                   }`}
                 >

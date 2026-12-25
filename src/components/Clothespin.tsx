@@ -17,7 +17,7 @@ export function Clothespin({ styleType = "wood", pinned = false }: ClothespinPro
           height="28"
           viewBox="0 0 20 28"
           fill="none"
-          className="drop-shadow-[0_1.5px_1.5px_rgba(28,27,24,0.18)]"
+          className=""
         >
           {/* Minimal wire loop hooking over the steel tension wire */}
           <path
@@ -87,7 +87,7 @@ export function Clothespin({ styleType = "wood", pinned = false }: ClothespinPro
         height="28"
         viewBox="0 0 16 28"
         fill="none"
-        className="drop-shadow-[0_1.5px_1.5px_rgba(28,27,24,0.16)]"
+        className=""
       >
         {/* Slim Japanese hinoki / beechwood mini peg */}
         <path

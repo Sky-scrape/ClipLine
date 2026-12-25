@@ -357,7 +357,7 @@ export function CardEditorModal({
             }
           }
         }}
-        className="relative w-full max-w-[460px] h-[344px] max-h-[calc(100vh-16px)] flex flex-col rounded-[14px] border border-hairline bg-paper shadow-[0_24px_48px_-16px_rgba(28,27,24,0.28),0_4px_12px_-4px_rgba(28,27,24,0.08)] overflow-hidden"
+        className="relative w-full max-w-[460px] h-[344px] max-h-[calc(100vh-16px)] flex flex-col rounded-[14px] border border-hairline bg-paper overflow-hidden"
       >
         <div className="flex items-center justify-between px-4 py-1.5 border-b border-hairline shrink-0">
           <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-ink">
@@ -392,7 +392,7 @@ export function CardEditorModal({
                   }}
                   className={`flex items-center justify-center gap-1 py-1 rounded-[6px] text-[11.5px] font-medium whitespace-nowrap transition-all ${
                     kind === value
-                      ? "bg-paper text-ink shadow-[0_1px_2px_rgba(28,27,24,0.08)]"
+                      ? "bg-paper text-ink"
                       : "text-ink-muted hover:text-ink"
                   }`}
                 >
@@ -431,7 +431,7 @@ export function CardEditorModal({
                 onClick={() => setClipStyle("wood")}
                 className={`h-full px-2.5 rounded-[5px] text-[11px] font-medium transition-all ${
                   clipStyle === "wood"
-                    ? "bg-paper text-ink shadow-[0_1px_2px_rgba(28,27,24,0.08)]"
+                    ? "bg-paper text-ink"
                     : "text-ink-muted hover:text-ink"
                 }`}
               >
@@ -442,7 +442,7 @@ export function CardEditorModal({
                 onClick={() => setClipStyle("brass")}
                 className={`h-full px-2.5 rounded-[5px] text-[11px] font-medium transition-all ${
                   clipStyle === "brass"
-                    ? "bg-paper text-ink shadow-[0_1px_2px_rgba(28,27,24,0.08)]"
+                    ? "bg-paper text-ink"
                     : "text-ink-muted hover:text-ink"
                 }`}
               >
@@ -483,7 +483,7 @@ export function CardEditorModal({
                         title={`插入 ${token}`}
                         aria-label={`插入${label}变量 ${token}`}
                         onClick={() => insertTemplateVar(token)}
-                        className="group inline-flex items-center gap-0.5 px-1.5 py-[3px] rounded-[5px] text-[10.5px] font-medium leading-none whitespace-nowrap shrink-0 border border-hairline bg-paper/85 text-ink-secondary transition duration-150 hover:bg-paper hover:text-ink hover:border-accent/40 hover:shadow-[0_1px_2px_rgba(28,27,24,0.06)] active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+                        className="group inline-flex items-center gap-0.5 px-1.5 py-[3px] rounded-[5px] text-[10.5px] font-medium leading-none whitespace-nowrap shrink-0 border border-hairline bg-paper/85 text-ink-secondary transition duration-150 hover:bg-paper hover:text-ink hover:border-accent/40 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
                       >
                         <Icon className="w-2.5 h-2.5 stroke-[1.8] text-ink-muted transition-colors group-hover:text-current shrink-0" />
                         {label}
@@ -679,7 +679,7 @@ export function CardEditorModal({
                 }`}
               >
                 <span
-                  className={`pointer-events-none inline-block h-[12px] w-[12px] rounded-full shadow-[0_1px_2px_rgba(28,27,24,0.2)] transition-transform ${
+                  className={`pointer-events-none inline-block h-[12px] w-[12px] rounded-full transition-transform ${
                     masked
                       ? "translate-x-[16px] bg-ink-inverse"
                       : "translate-x-[2px] bg-ink-muted/70"

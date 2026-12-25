@@ -271,7 +271,7 @@ export function ClipboardHistoryPopover({
           >
             <div
               ref={popoverRef}
-              className="w-[288px] max-h-[260px] flex flex-col rounded-[11px] border border-hairline bg-paper text-ink shadow-[0_16px_36px_-10px_rgba(24,22,18,0.28)] overflow-visible"
+              className="w-[288px] max-h-[260px] flex flex-col rounded-[11px] border border-hairline bg-paper text-ink overflow-visible"
             >
             <div className="px-3 py-2 border-b border-hairline flex items-center justify-between text-[11px]">
               <span className="font-semibold">待晾晒区 · 最近剪贴板</span>
@@ -385,7 +385,7 @@ export function ClipboardHistoryPopover({
                       maxWidth: previewBox.maxWidth,
                       maxHeight: previewBox.maxHeight,
                     }}
-                    className="pointer-events-none fixed p-1.5 rounded-[10px] border border-hairline bg-paper shadow-[0_14px_32px_-8px_rgba(24,22,18,0.32)] z-[70]"
+                    className="pointer-events-none fixed p-1.5 rounded-[10px] border border-hairline bg-paper z-[70]"
                   >
                     <img
                       src={hoveredImageUrl}

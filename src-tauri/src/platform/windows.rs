@@ -137,8 +137,7 @@ pub fn write_clipboard_hdrop_path(path: &str) -> Result<(), String> {
 }
 
 pub fn open_path(path: &str) -> Result<(), String> {
-    let p = Path::new(path);
-    if !p.exists() {
+    if !crate::links::is_valid_http_url(path) && !Path::new(path).exists() {
         return Err("目标路径不存在或已被移动".to_string());
     }
     let op: Vec<u16> = "open\0".encode_utf16().collect();

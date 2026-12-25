@@ -1072,14 +1072,14 @@ export default function App() {
         >
           {isSideHandle ? (
             <div
-              className={`w-[11px] h-[92px] border-y border-hairline bg-handle-bg shadow-[0_2px_6px_rgba(28,27,24,0.12)] backdrop-blur-md flex items-center justify-center transition-all duration-200 ease-out group-hover:w-[15px] group-hover:h-[108px] group-hover:bg-paper ${
+              className={`w-[11px] h-[92px] border-y border-hairline bg-handle-bg flex items-center justify-center transition-all duration-200 ease-out group-hover:w-[15px] group-hover:h-[108px] group-hover:bg-paper ${
                 isSideLeft ? "rounded-r-[9px] border-r" : "rounded-l-[9px] border-l"
               }`}
             >
               <span className="h-7 w-[2px] rounded-full bg-ink/30 group-hover:h-9 group-hover:bg-accent transition-all duration-200" />
             </div>
           ) : (
-            <div className="h-[11px] w-[112px] rounded-b-[9px] border-x border-b border-hairline bg-handle-bg shadow-[0_2px_6px_rgba(28,27,24,0.1)] backdrop-blur-md flex items-center justify-center transition-all duration-200 ease-out group-hover:h-[15px] group-hover:w-[132px] group-hover:bg-paper">
+            <div className="h-[11px] w-[112px] rounded-b-[9px] border-x border-b border-hairline bg-handle-bg flex items-center justify-center transition-all duration-200 ease-out group-hover:h-[15px] group-hover:w-[132px] group-hover:bg-paper">
               <span className="w-7 h-[2px] rounded-full bg-ink/30 group-hover:w-9 group-hover:bg-accent transition-all duration-200" />
             </div>
           )}
@@ -1224,7 +1224,7 @@ export default function App() {
             >
               {isClipSearch ? (
                 <div className="w-full pt-[72px] flex justify-center pointer-events-none px-6">
-                  <div className="pointer-events-auto floating-toolbar w-full max-w-[680px] rounded-[13px] border border-hairline overflow-hidden shadow-[0_14px_34px_-12px_rgba(24,22,18,0.28)]">
+                  <div className="pointer-events-auto floating-toolbar w-full max-w-[680px] rounded-[13px] border border-hairline overflow-hidden">
                     <div className="px-3.5 py-2 border-b border-hairline flex items-center justify-between text-[11.5px] text-ink-secondary">
                       <span className="font-medium text-ink">
                         剪贴板历史搜索 · 匹配 {matchedClipHistory.length} 条
@@ -1432,7 +1432,7 @@ export default function App() {
                   initial={{ opacity: 0, y: -4 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
-                  className="pointer-events-none absolute top-[84px] left-1/2 -translate-x-1/2 z-40 rounded-full bg-accent text-ink-inverse px-4 py-1.5 text-[12px] font-medium shadow-[0_8px_22px_rgba(44,74,99,0.35)]"
+                  className="pointer-events-none absolute top-[84px] left-1/2 -translate-x-1/2 z-40 rounded-full bg-accent text-ink-inverse px-4 py-1.5 text-[12px] font-medium"
                 >
                   松开即可挂上挂绳
                 </motion.div>
@@ -1447,7 +1447,7 @@ export default function App() {
                   exit={{ opacity: 0, y: 4, scale: 0.97 }}
                   transition={{ duration: 0.14, ease: "easeOut" }}
                   role="alert"
-                  className="pointer-events-auto fixed top-[276px] left-1/2 -translate-x-1/2 z-[80] inline-flex items-center gap-2 rounded-full border border-danger/35 bg-paper text-ink px-3.5 py-1.5 text-[11.5px] shadow-[0_10px_26px_-6px_rgba(24,22,18,0.28)]"
+                  className="pointer-events-auto fixed top-[276px] left-1/2 -translate-x-1/2 z-[80] inline-flex items-center gap-2 rounded-full border border-danger/35 bg-paper text-ink px-3.5 py-1.5 text-[11.5px]"
                 >
                   <span className="text-danger font-medium truncate max-w-[280px]">
                     保存失败：{saveError}
@@ -1470,7 +1470,7 @@ export default function App() {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 4, scale: 0.97 }}
                   transition={{ duration: 0.14, ease: "easeOut" }}
-                  className="pointer-events-none fixed top-[316px] left-1/2 -translate-x-1/2 z-[75] inline-flex items-center gap-1.5 rounded-full border border-hairline bg-ink text-ink-inverse px-3.5 py-1.5 text-[12px] font-medium tracking-[0.01em] shadow-[0_10px_26px_-6px_rgba(24,22,18,0.38)]"
+                  className="pointer-events-none fixed top-[316px] left-1/2 -translate-x-1/2 z-[90] inline-flex items-center gap-1.5 rounded-full border border-hairline bg-ink text-ink-inverse px-3.5 py-1.5 text-[12px] font-medium tracking-[0.01em]"
                 >
                   {(toast.startsWith("已复制") ||
                     toast.startsWith("已打开") ||
@@ -1499,7 +1499,7 @@ export default function App() {
                     backgroundColor: "var(--color-paper)",
                     color: "var(--color-ink)",
                   }}
-                  className={`pointer-events-none fixed z-[60] rounded-[10px] border border-[var(--color-hairline)] shadow-[0_10px_20px_-8px_rgba(24,22,18,0.24)] ${
+                  className={`pointer-events-none fixed z-[60] rounded-[10px] border border-[var(--color-hairline)] ${
                     hoverPreview.card.kind === "image"
                       ? "p-1.5 max-w-[480px]"
                       : "p-2.5 max-w-[300px]"

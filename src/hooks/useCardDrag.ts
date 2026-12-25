@@ -29,6 +29,8 @@ interface DragSession {
   lastClientX: number;
   lastMoveTime: number;
   smoothVelocity: number;
+  smoothScale: number;
+  smoothOpacity: number;
   clampedOffsetX: number;
   // Where the rack tabs were when the drag started; dropping on one moves the card there.
   dropRects: DropRect[];
@@ -54,8 +56,9 @@ interface UseCardDragOptions {
 }
 
 // How far the pointer must travel upwards before the card is carried by it rather than sliding
-// along the rope. Deliberately long, so a sideways reorder with a little upward drift stays a reorder.
-const LIFT_RANGE_PX = 110;
+// along the rope. Long enough that a sideways reorder with minor drift stays a reorder, short
+// enough that lifting to a rack tab feels responsive.
+const LIFT_RANGE_PX = 72;
 
 // Smooth 0→1 progression of the lift, so the card leaves the rope without a jerk.
 export function liftFactor(lift: number): number {
@@ -63,9 +66,17 @@ export function liftFactor(lift: number): number {
 }
 
 function collectDropRects(): DropRect[] {
-  return Array.from(document.querySelectorAll<HTMLElement>("[data-rack-tab]")).map((el) => {
+  const tabs = Array.from(document.querySelectorAll<HTMLElement>("[data-rack-tab]"));
+  if (tabs.length === 0) return [];
+  const nav = tabs[0].closest("nav");
+  const navRect = nav?.getBoundingClientRect() ?? null;
+
+  return tabs.flatMap((el) => {
     const { left, top, right, bottom } = el.getBoundingClientRect();
-    return { id: el.dataset.rackTab ?? "", left, top, right, bottom };
+    const clippedLeft = navRect ? Math.max(left, navRect.left) : left;
+    const clippedRight = navRect ? Math.min(right, navRect.right) : right;
+    if (clippedRight - clippedLeft < 10) return [];
+    return [{ id: el.dataset.rackTab ?? "", left: clippedLeft, top, right: clippedRight, bottom }];
   });
 }
 
@@ -75,10 +86,12 @@ function findDropRack(
   rects: DropRect[],
   currentRackId: string
 ): string | null {
-  // Tabs are small; forgive a few pixels around them.
-  const PAD = 8;
+  // Tabs are small and sit at the very top of the window; accept hitting the top edge (y >= 0)
+  // and forgive a small band below the tab strip so aiming feels effortless.
+  const PAD_X = 6;
+  const PAD_BOTTOM = 14;
   const hit = rects.find(
-    (r) => x >= r.left - PAD && x <= r.right + PAD && y >= r.top - PAD && y <= r.bottom + PAD
+    (r) => x >= r.left - PAD_X && x <= r.right + PAD_X && y >= 0 && y <= r.bottom + PAD_BOTTOM
   );
   return hit && hit.id !== currentRackId ? hit.id : null;
 }
@@ -89,6 +102,7 @@ function clearDragCssVars(el: HTMLElement | null) {
   el.style.removeProperty("--drag-y");
   el.style.removeProperty("--drag-tilt");
   el.style.removeProperty("--drag-scale");
+  el.style.removeProperty("--drag-opacity");
 }
 
 function computeTargetIdx(
@@ -380,6 +394,8 @@ export function useCardDrag({
         lastClientX: e.clientX,
         lastMoveTime: performance.now(),
         smoothVelocity: 0,
+        smoothScale: 1.025,
+        smoothOpacity: 1,
         clampedOffsetX: 0,
         dropRects: [],
         dropRackId: null,
@@ -418,6 +434,25 @@ export function useCardDrag({
           Math.min(1, (current.startClientY - latestClientY) / LIFT_RANGE_PX)
         );
         const carried = liftFactor(lift);
+
+        // Auto-scroll the rack tab strip when hovering near its horizontal edges during a lift.
+        const navEl = document.querySelector<HTMLElement>("header nav");
+        if (navEl && navEl.scrollWidth > navEl.clientWidth + 2) {
+          const navRect = navEl.getBoundingClientRect();
+          if (latestClientY >= 0 && latestClientY <= navRect.bottom + 14) {
+            const EDGE = 26;
+            const prevScroll = navEl.scrollLeft;
+            if (latestClientX >= navRect.left - 8 && latestClientX < navRect.left + EDGE) {
+              navEl.scrollLeft -= 8;
+            } else if (latestClientX <= navRect.right + 8 && latestClientX > navRect.right - EDGE) {
+              navEl.scrollLeft += 8;
+            }
+            if (navEl.scrollLeft !== prevScroll) {
+              current.dropRects = collectDropRects();
+            }
+          }
+        }
+
         const nextDropRackId = findDropRack(
           latestClientX,
           latestClientY,
@@ -491,13 +526,19 @@ export function useCardDrag({
           const originX = fitsStage ? (viewportW - current.totalWidth) / 2 : RAIL_PAD_X - scrollLeft;
           const { y, angle } = sampleRopeAtX(originX + draggedCenter, stageW);
           const arcY = (y - 6) * (1 - carried) + LIFTED_CARD_TOP_Y * carried;
-          const tilt = angle * (1 - carried) * 0.3 + velocityTilt + edgeTilt;
-          const scale = 1.025 + lift * 0.03;
+          const tilt = current.dropRackId
+            ? velocityTilt * 0.45
+            : angle * (1 - carried) * 0.3 + velocityTilt + edgeTilt;
+          const targetScale = current.dropRackId ? 0.78 : 1.02 - lift * 0.04;
+          const targetOpacity = current.dropRackId ? 0.82 : 1;
+          current.smoothScale += (targetScale - current.smoothScale) * 0.32;
+          current.smoothOpacity += (targetOpacity - current.smoothOpacity) * 0.32;
 
           el.style.setProperty("--drag-x", `${offsetX.toFixed(1)}px`);
           el.style.setProperty("--drag-y", `${arcY.toFixed(1)}px`);
           el.style.setProperty("--drag-tilt", `${tilt.toFixed(2)}deg`);
-          el.style.setProperty("--drag-scale", scale.toFixed(3));
+          el.style.setProperty("--drag-scale", current.smoothScale.toFixed(3));
+          el.style.setProperty("--drag-opacity", current.smoothOpacity.toFixed(3));
         }
       };
 

@@ -40,7 +40,7 @@ export function DeleteRackModal({
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: -6, scale: 0.97 }}
         transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-        className="relative z-10 w-full max-w-[420px] rounded-[16px] border border-hairline bg-paper text-ink shadow-[0_10px_24px_-10px_rgba(24,22,18,0.28)] overflow-hidden"
+        className="relative z-10 w-full max-w-[420px] rounded-[16px] border border-hairline bg-paper text-ink overflow-hidden"
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-hairline">
           <div className="flex items-center gap-2 min-w-0">

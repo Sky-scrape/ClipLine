@@ -56,7 +56,7 @@ export function TrayMenuWindow() {
         initial={{ opacity: 0, y: 4, scale: 0.97 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
-        className="w-full overflow-hidden rounded-[12px] border border-hairline bg-paper p-1 shadow-[0_10px_28px_-6px_rgba(24,22,18,0.28),0_2px_6px_-2px_rgba(24,22,18,0.12)]"
+        className="w-full overflow-hidden rounded-[12px] border border-hairline bg-paper p-1"
       >
         <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 mb-1 rounded-[8px] bg-surface-subtle/75">
           <span className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.01em] text-ink">
@@ -64,7 +64,7 @@ export function TrayMenuWindow() {
             ClipLine
           </span>
           {shortcut && (
-            <kbd className="px-1.5 py-[1px] rounded-[4px] border border-hairline bg-paper text-[9.5px] leading-[1.3] font-mono text-ink-secondary truncate shadow-[0_1px_0_rgba(28,27,24,0.06)]">
+            <kbd className="px-1.5 py-[1px] rounded-[4px] border border-hairline bg-paper text-[9.5px] leading-[1.3] font-mono text-ink-secondary truncate">
               {shortcut}
             </kbd>
           )}

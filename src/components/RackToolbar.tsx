@@ -85,9 +85,25 @@ export function RackToolbar({
   const [renamingName, setRenamingName] = useState("");
   const newRackInputRef = useRef<HTMLInputElement>(null);
   const renameRackInputRef = useRef<HTMLInputElement>(null);
+  const rackNavRef = useRef<HTMLElement>(null);
 
   const addingRack = overlay.type === "add-rack";
   const renamingRack = overlay.type === "rename-rack" ? overlay.rack : null;
+
+  useEffect(() => {
+    const nav = rackNavRef.current;
+    if (!nav || searchQuery) return;
+    const escapedId =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(activeRackId)
+        : activeRackId.replace(/"/g, '\\"');
+    const activeTab = nav.querySelector<HTMLElement>(`[data-rack-tab="${escapedId}"]`);
+    activeTab?.scrollIntoView({
+      behavior: "smooth",
+      block: "nearest",
+      inline: "nearest",
+    });
+  }, [activeRackId, racks.length, searchQuery, renamingRack?.id]);
 
   useEffect(() => {
     if (addingRack) {
@@ -112,7 +128,10 @@ export function RackToolbar({
     <div className="relative z-30 flex justify-center pointer-events-none">
       <header className="pointer-events-auto floating-toolbar inline-flex items-center gap-2 h-[36px] px-2.5 rounded-b-[13px]">
         {/* Rack tabs */}
-        <nav className="flex items-center gap-0.5 max-w-[320px] overflow-x-auto no-scrollbar">
+        <nav
+          ref={rackNavRef}
+          className="flex items-center gap-0.5 max-w-[320px] px-0.5 py-0.5 overflow-x-auto no-scrollbar"
+        >
           {racks.map((rack, idx) => {
             const active = rack.id === activeRackId && !searchQuery;
             const count = rackCounts[rack.id] ?? 0;
@@ -151,9 +170,9 @@ export function RackToolbar({
                 title={`快捷键 ${idx + 1}${rack.boundApps && rack.boundApps.length > 0 ? ` · 已绑定 ${rack.boundApps.join(", ")}` : ""} · 可拖入卡片 · 右键更多操作`}
                 className={`group/tab inline-flex items-center gap-1 px-2 py-0.5 rounded-[7px] text-[12px] cursor-pointer shrink-0 transition-all ${
                   isDropTarget
-                    ? "bg-accent/15 text-accent font-medium scale-[1.06] outline outline-solid outline-1 outline-offset-1 outline-accent shadow-[0_6px_14px_-6px_rgba(44,74,99,0.35)]"
+                    ? "bg-accent/15 text-accent font-medium scale-[1.06] outline outline-solid outline-1 outline-offset-1 outline-accent"
                     : active
-                      ? "bg-paper text-ink font-medium shadow-[0_1px_2px_rgba(28,27,24,0.08),0_0_0_1px_rgba(28,27,24,0.08)]"
+                      ? "bg-paper text-ink font-medium outline outline-solid outline-1 outline-hairline"
                       : "text-ink-muted hover:text-ink hover:bg-hover-tint"
                 } ${
                   isDroppable && !isDropTarget
@@ -333,8 +352,10 @@ export function RackToolbar({
         </div>
       </header>
       {isDraggingCard && hasMultipleRacks && (
-        <div className="pointer-events-none absolute top-full left-1/2 -translate-x-1/2 mt-1.5 z-30 whitespace-nowrap rounded-full border border-hairline bg-paper px-2 py-0.5 text-[10.5px] text-ink-muted shadow-[0_2px_8px_-2px_rgba(28,27,24,0.14)]">
-          {dropRackId ? "松手，移到这根挂绳" : "往上拖到其他挂绳页签上可移动"}
+        <div className="pointer-events-none absolute top-full left-1/2 -translate-x-1/2 mt-1.5 z-30 whitespace-nowrap rounded-full border border-hairline bg-paper px-2 py-0.5 text-[10.5px] text-ink-muted">
+          {dropRackId
+            ? `松手，移到「${racks.find((r) => r.id === dropRackId)?.name ?? "目标挂绳"}」`
+            : "往上拖到其他挂绳页签上可移动"}
         </div>
       )}
     </div>

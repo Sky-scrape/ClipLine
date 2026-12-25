@@ -12,7 +12,7 @@ export function ModalScrim({ className = "" }: { className?: string }) {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.16 }}
-      className={`pointer-events-none absolute inset-y-0 left-1/2 w-[490px] max-w-full -translate-x-1/2 rounded-b-[18px] backdrop-blur-[2px] ${className}`}
+      className={`pointer-events-none absolute inset-y-0 left-1/2 w-[490px] max-w-full -translate-x-1/2 rounded-b-[18px] ${className}`}
     />
   );
 }

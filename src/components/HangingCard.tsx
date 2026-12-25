@@ -253,7 +253,8 @@ export const HangingCard = memo(function HangingCard({
           transform: isDragging
             ? `translate3d(var(--drag-x, 0px), var(--drag-y, ${arcY}px), 0)`
             : `translate3d(0px, ${arcY}px, 0)`,
-          willChange: isDragging || isScrolling ? "transform" : undefined,
+          opacity: isDragging ? "var(--drag-opacity, 1)" : undefined,
+          willChange: isDragging || isScrolling ? "transform, opacity" : undefined,
         }}
       >
       {/* Rotation lives on a non-layout wrapper so Framer Motion never overrides transformOrigin */}
@@ -334,7 +335,7 @@ export const HangingCard = memo(function HangingCard({
         {quickIndex !== undefined && quickIndex >= 1 && quickIndex <= 9 && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-[4px] bg-paper/90 border border-hairline text-[9.5px] font-mono font-semibold text-ink-muted shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
+            className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-[4px] bg-paper/90 border border-hairline text-[9.5px] font-mono font-semibold text-ink-muted"
           >
             {quickIndex}
           </span>
@@ -342,7 +343,7 @@ export const HangingCard = memo(function HangingCard({
 
         {/* Quiet hover micro-actions */}
         <div
-          className={`absolute top-2 right-2 z-10 flex items-center gap-0.5 rounded-[7px] bg-paper backdrop-blur-md border border-hairline p-0.5 shadow-[0_2px_8px_rgba(28,27,24,0.08)] transition-all duration-150 ${
+          className={`absolute top-2 right-2 z-10 flex items-center gap-0.5 rounded-[7px] bg-paper border border-hairline p-0.5 transition-all duration-150 ${
             hovered && !isDragging
               ? "opacity-100 translate-y-0"
               : "opacity-0 -translate-y-0.5 pointer-events-none"
@@ -395,7 +396,7 @@ export const HangingCard = memo(function HangingCard({
                   />
                   {card.masked && (
                     <div className="absolute inset-0 bg-ink flex items-center justify-center">
-                      <span className="w-7 h-7 rounded-full bg-paper text-ink-secondary flex items-center justify-center shadow-xs">
+                      <span className="w-7 h-7 rounded-full bg-paper text-ink-secondary flex items-center justify-center">
                         <Lock className="w-3.5 h-3.5 stroke-[1.9]" />
                       </span>
                     </div>
@@ -622,8 +623,8 @@ export const HangingCard = memo(function HangingCard({
 
         {/* Restrained frosted-paper copied/opened confirmation */}
         {isCopied && (
-          <div className="absolute inset-0 rounded-[10px] bg-paper backdrop-blur-[3px] flex flex-col items-center justify-center gap-1.5 text-ink">
-            <div className="w-6 h-6 rounded-full bg-accent text-ink-inverse flex items-center justify-center shadow-xs">
+          <div className="absolute inset-0 rounded-[10px] bg-paper flex flex-col items-center justify-center gap-1.5 text-ink">
+            <div className="w-6 h-6 rounded-full bg-accent text-ink-inverse flex items-center justify-center">
               <Check className="w-3.5 h-3.5 stroke-[2.4]" />
             </div>
             <span className="text-[11.5px] font-medium tracking-[0.02em] text-accent">

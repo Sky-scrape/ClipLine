@@ -475,7 +475,7 @@ export async function listenClipboardHistoryMeta(
   );
 }
 
-export const APP_VERSION = "0.2";
+export const APP_VERSION = "0.4";
 export const GITHUB_REPO_URL = "https://github.com/Sky-scrape/ClipLine";
 
 export async function fetchLinkMetadata(url: string): Promise<LinkMetadata> {

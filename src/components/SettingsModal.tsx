@@ -258,7 +258,13 @@ export function SettingsModal({
     try {
       await openPath(url);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "打开链接失败");
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === "string"
+            ? err
+            : "打开链接失败";
+      onToast(msg);
     }
   };
 
@@ -278,7 +284,7 @@ export function SettingsModal({
         transition={{ type: "spring", stiffness: 400, damping: 32 }}
         onClick={(e) => e.stopPropagation()}
         style={{ backgroundColor: "var(--color-paper)", color: "var(--color-ink)" }}
-        className="relative w-full max-w-[468px] max-h-[calc(100vh-24px)] flex flex-col rounded-[14px] border border-[var(--color-hairline)] shadow-[0_24px_48px_-16px_rgba(28,27,24,0.32)] overflow-hidden"
+        className="relative w-full max-w-[468px] max-h-[calc(100vh-24px)] flex flex-col rounded-[14px] border border-[var(--color-hairline)] overflow-hidden"
       >
         <div className="flex items-center justify-between px-4 pt-3 pb-2.5 border-b border-[var(--color-hairline)] shrink-0">
           <h2 className="text-[13px] font-semibold tracking-[-0.01em]">ClipLine 设置</h2>
@@ -346,7 +352,7 @@ export function SettingsModal({
                     onClick={() => void update({ handlePosition: pos })}
                     className={`px-2 py-0.5 rounded-[5px] text-[11px] transition-colors ${
                       settings.handlePosition === pos
-                        ? "bg-[var(--color-paper)] font-medium shadow-xs"
+                        ? "bg-[var(--color-paper)] font-medium"
                         : "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
                     }`}
                   >
@@ -472,7 +478,7 @@ export function SettingsModal({
                     onClick={() => void update({ theme: mode })}
                     className={`px-2 py-0.5 rounded-[5px] text-[11px] transition-colors ${
                       settings.theme === mode
-                        ? "bg-[var(--color-paper)] font-medium shadow-xs"
+                        ? "bg-[var(--color-paper)] font-medium"
                         : "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
                     }`}
                   >
