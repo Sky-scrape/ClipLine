@@ -19,27 +19,60 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ github.ref_name }}"
-          cat <<'EOF' > /tmp/release-body.md
-          ClipLine Windows 与 macOS 安装包已自动构建完成。
+          VER="${TAG#v}"
 
-          ### Windows（x64）
-          - 安装包（`.msi` / `-setup.exe`）：适合常规安装与开机自启
-          - 便携版（`ClipLine-windows-x64-portable.exe`）：下载即用，无需安装
+          python3 - "$VER" "$TAG" <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
 
-          ### macOS（12.0+ · 实验性支持 / Beta）
-          - Apple Silicon（M 系列芯片）：`ClipLine_<version>_aarch64.dmg`
-          - Intel 芯片：`ClipLine_<version>_x64.dmg`
+          ver, tag = sys.argv[1], sys.argv[2]
+          pkg_ver = json.loads(Path("package.json").read_text(encoding="utf-8"))["version"]
+          candidates = [ver]
+          if ver.endswith(".0") and ver[:-2] not in candidates:
+              candidates.append(ver[:-2])
+          if pkg_ver not in candidates:
+              candidates.append(pkg_ver)
+          if pkg_ver.endswith(".0") and pkg_ver[:-2] not in candidates:
+              candidates.append(pkg_ver[:-2])
 
-          > **macOS 首次打开提示**：由于开源版本暂未进行 Apple 商业签名公证，首次打开若提示「已损坏」或「无法验证开发者」，请右键点击应用选择「打开」，或在终端执行：
-          > ```bash
-          > xattr -cr /Applications/ClipLine.app
-          > ```
-          > 若需自动粘贴（`⌘V`），请在「系统设置 → 隐私与安全性 → 辅助功能」中授权 ClipLine。
-          >
-          > **诚征实测反馈**：作者目前无 Mac 真机，macOS 版本已完成编译与打包验证，欢迎真实 Mac 用户通过 [Issues](https://github.com/Sky-scrape/ClipLine/issues) 反馈以下体验：刘海屏/菜单栏避让是否准确、`⌘V` 自动粘贴与辅助功能授权、Finder 拖入与复制文件、托盘右键菜单位置与收起、`Option+Space` 全局快捷键。
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8") if Path("CHANGELOG.md").exists() else ""
+          section = ""
+          for cand in candidates:
+              pattern = rf"^## \[{re.escape(cand)}\][^\n]*\n(.*?)(?=^## \[|\Z)"
+              m = re.search(pattern, changelog, flags=re.MULTILINE | re.DOTALL)
+              if m:
+                  section = m.group(1).strip()
+                  break
 
-          详细更新内容请查看 `CHANGELOG.md`。
-          EOF
+          if section:
+              section = re.sub(r"^(#{2,5})\s+", lambda m: "#" + m.group(1) + " ", section, flags=re.MULTILINE)
+              updates_block = f"### 本次更新（{tag}）\n\n{section}\n\n---\n\n"
+          else:
+              updates_block = ""
+
+          body = (
+              f"{updates_block}"
+              "ClipLine Windows 与 macOS 安装包已自动构建完成。\n\n"
+              "### Windows（x64）\n"
+              "- 安装包（`.msi` / `-setup.exe`）：适合常规安装与开机自启\n"
+              "- 便携版（`ClipLine-windows-x64-portable.exe`）：下载即用，无需安装\n\n"
+              "### macOS（12.0+ · 实验性支持 / Beta）\n"
+              f"- Apple Silicon（M 系列芯片）：`ClipLine_{pkg_ver}_aarch64.dmg`\n"
+              f"- Intel 芯片：`ClipLine_{pkg_ver}_x64.dmg`\n\n"
+              "> **macOS 首次打开提示**：由于开源版本暂未进行 Apple 商业签名公证，首次打开若提示「已损坏」或「无法验证开发者」，请右键点击应用选择「打开」，或在终端执行：\n"
+              "> ```bash\n"
+              "> xattr -cr /Applications/ClipLine.app\n"
+              "> ```\n"
+              "> 若需自动粘贴（`⌘V`），请在「系统设置 → 隐私与安全性 → 辅助功能」中授权 ClipLine。\n"
+              ">\n"
+              "> **诚征实测反馈**：作者目前无 Mac 真机，macOS 版本已完成编译与打包验证，欢迎真实 Mac 用户通过 [Issues](https://github.com/Sky-scrape/ClipLine/issues) 反馈以下体验：刘海屏/菜单栏避让是否准确、`⌘V` 自动粘贴与辅助功能授权、Finder 拖入与复制文件、托盘右键菜单位置与收起、`Option+Space` 全局快捷键。\n\n"
+              f"完整变更记录请查看 [CHANGELOG.md](https://github.com/Sky-scrape/ClipLine/blob/{tag}/CHANGELOG.md)。\n"
+          )
+          Path("/tmp/release-body.md").write_text(body, encoding="utf-8")
+          PY
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "ClipLine $TAG" --notes-file /tmp/release-body.md --draft
           else
