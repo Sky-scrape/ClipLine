@@ -467,18 +467,15 @@ export function useCardActions({
     async (item: ClipboardHistoryItem) => {
       try {
         const payload = await promoteClipboardHistoryItem(item.id);
-        const created = createCardFromPayload(payload, activeRackId, {
+        createCardFromPayload(payload, activeRackId, {
           defaultClipStyle: payload.kind === "link" ? "brass" : "wood",
           toastPrefix: "已夹上",
         });
-        if (created) {
-          closeOverlay();
-        }
       } catch (err) {
         showToast(err instanceof Error ? err.message : "操作失败");
       }
     },
-    [activeRackId, closeOverlay, createCardFromPayload, showToast]
+    [activeRackId, createCardFromPayload, showToast]
   );
 
   const handleSaveCard = useCallback(

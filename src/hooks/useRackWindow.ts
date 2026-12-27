@@ -22,13 +22,15 @@ export type ActiveOverlay =
   | { type: "context-menu"; menu: ContextMenuState }
   | { type: "add-rack" }
   | { type: "rename-rack"; rack: Rack }
-  | { type: "confirm-delete-rack"; rack: Rack };
+  | { type: "confirm-delete-rack"; rack: Rack }
+  | { type: "confirm-clear-rack"; rack: Rack };
 
 export const NO_OVERLAY: ActiveOverlay = { type: "none" };
 
 interface UseRackWindowOptions {
   settings: AppSettings;
   isDraggingCard: boolean;
+  isAnimatingClear?: boolean;
   isCardHeld: () => boolean;
   onBeforeClose?: () => void;
   onExpanded?: (foregroundProcess: string | null) => void;
@@ -40,13 +42,15 @@ function overlayNeedsFocus(overlay: ActiveOverlay): boolean {
     overlay.type === "settings" ||
     overlay.type === "add-rack" ||
     overlay.type === "rename-rack" ||
-    overlay.type === "confirm-delete-rack"
+    overlay.type === "confirm-delete-rack" ||
+    overlay.type === "confirm-clear-rack"
   );
 }
 
 export function useRackWindow({
   settings,
   isDraggingCard,
+  isAnimatingClear = false,
   isCardHeld,
   onBeforeClose,
   onExpanded,
@@ -64,6 +68,7 @@ export function useRackWindow({
   const pinnedPanelRef = useRef(pinnedPanel);
   const overlayRef = useRef(overlay);
   const isCardHeldRef = useRef(isCardHeld);
+  const isAnimatingClearRef = useRef(isAnimatingClear);
   const onBeforeCloseRef = useRef(onBeforeClose);
   const onExpandedRef = useRef(onExpanded);
 
@@ -72,6 +77,7 @@ export function useRackWindow({
   pinnedPanelRef.current = pinnedPanel;
   overlayRef.current = overlay;
   isCardHeldRef.current = isCardHeld;
+  isAnimatingClearRef.current = isAnimatingClear;
   onBeforeCloseRef.current = onBeforeClose;
   onExpandedRef.current = onExpanded;
 
@@ -193,9 +199,11 @@ export function useRackWindow({
   const canAutoClose = useCallback((shiftKey = false) => {
     return (
       !pinnedPanelRef.current &&
+      !isAnimatingClearRef.current &&
       overlayRef.current.type !== "editor" &&
       overlayRef.current.type !== "settings" &&
       overlayRef.current.type !== "confirm-delete-rack" &&
+      overlayRef.current.type !== "confirm-clear-rack" &&
       !shiftKey
     );
   }, []);
@@ -218,6 +226,7 @@ export function useRackWindow({
       if (
         overlayRef.current.type === "editor" ||
         overlayRef.current.type === "confirm-delete-rack" ||
+        overlayRef.current.type === "confirm-clear-rack" ||
         nativeUiOpen ||
         isNativeDialogOpen()
       ) {
@@ -246,14 +255,15 @@ export function useRackWindow({
     };
   }, [closeRack]);
 
-  // Auto-collapse once the pointer leaves the rack and no modal, menu, or drag is active.
+  // Auto-collapse once the pointer leaves the rack and no modal, menu, drag, or clear animation is active.
   useEffect(() => {
     if (
       !expanded ||
       !pointerLeft ||
       pinnedPanel ||
       (overlay.type !== "none" && overlay.type !== "history") ||
-      isDraggingCard
+      isDraggingCard ||
+      isAnimatingClear
     ) {
       return;
     }
@@ -262,7 +272,16 @@ export function useRackWindow({
       void closeRack();
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [expanded, pointerLeft, pinnedPanel, overlay.type, isDraggingCard, closeRack, settings.collapseDelayMs]);
+  }, [
+    expanded,
+    pointerLeft,
+    pinnedPanel,
+    overlay.type,
+    isDraggingCard,
+    isAnimatingClear,
+    closeRack,
+    settings.collapseDelayMs,
+  ]);
 
   // Manage focusable window flag when modal or inline rack-name input is active.
   useEffect(() => {

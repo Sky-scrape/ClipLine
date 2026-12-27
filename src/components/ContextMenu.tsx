@@ -22,6 +22,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  Scissors,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -56,6 +57,7 @@ export interface RackMenuActions {
   onNewCard: (rackId: string) => void;
   onToggleBindApp?: (rack: Rack, processName: string) => void;
   onExportRack: (rack: Rack) => void;
+  onClearRack: (rack: Rack) => void;
   onRemove: (rack: Rack) => void;
 }
 
@@ -70,6 +72,8 @@ export interface CanvasMenuActions {
 interface ContextMenuProps {
   menu: ContextMenuState;
   racks: Rack[];
+  rackCounts?: Record<string, number>;
+  isClearingRack?: boolean;
   pinnedPanel: boolean;
   foregroundProcess?: string | null;
   onClose: () => void;
@@ -86,6 +90,8 @@ const MARGIN = 8;
 export function ContextMenu({
   menu,
   racks,
+  rackCounts,
+  isClearingRack = false,
   pinnedPanel,
   foregroundProcess,
   onClose,
@@ -116,6 +122,7 @@ export function ContextMenu({
     onNewCard: onNewCardInRack,
     onToggleBindApp,
     onExportRack,
+    onClearRack,
     onRemove: onRemoveRack,
   } = rackActions;
   const { onHangFromClipboard, onNewCard, onImportRack, onTogglePinPanel, onCloseRack } = canvasActions;
@@ -172,6 +179,8 @@ export function ContextMenu({
     "w-full flex items-center justify-between gap-3 px-2.5 py-[5px] rounded-[6px] text-[12px] leading-[1.3] text-ink hover:bg-hover-tint transition-colors text-left";
   const dangerItemClass =
     "w-full flex items-center justify-between gap-3 px-2.5 py-[5px] rounded-[6px] text-[12px] leading-[1.3] text-danger hover:bg-danger/10 transition-colors text-left";
+  const disabledItemClass =
+    "w-full flex items-center justify-between gap-3 px-2.5 py-[5px] rounded-[6px] text-[12px] leading-[1.3] text-ink-muted opacity-45 cursor-not-allowed text-left";
 
   const otherRacks =
     menu.kind === "card" ? racks.filter((r) => r.id !== menu.card.rackId) : [];
@@ -591,21 +600,56 @@ export function ContextMenu({
             </span>
           </button>
 
-          {racks.length > 1 && (
-            <>
-              <div className="my-0.5 h-px bg-hover-tint" />
+          <div className="my-0.5 h-px bg-hover-tint" />
+
+          {(() => {
+            const rackCardCount = rackCounts?.[menu.rack.id] ?? 0;
+            const isEmpty = rackCardCount === 0;
+            const isDisabled = isEmpty || isClearingRack;
+            return (
               <button
                 type="button"
                 role="menuitem"
-                onClick={() => run(() => onRemoveRack(menu.rack))}
-                className={dangerItemClass}
+                disabled={isDisabled}
+                aria-disabled={isDisabled}
+                title={
+                  isClearingRack
+                    ? "正在清空挂绳"
+                    : isEmpty
+                      ? "当前挂绳没有卡片"
+                      : `剪断并清空 ${rackCardCount} 张卡片`
+                }
+                onClick={() => {
+                  if (isDisabled) return;
+                  run(() => onClearRack(menu.rack));
+                }}
+                className={isDisabled ? disabledItemClass : dangerItemClass}
               >
                 <span className="inline-flex items-center gap-2">
-                  <Trash2 className="w-3.5 h-3.5 stroke-[1.8]" />
-                  <span>移除此杆</span>
+                  <Scissors className="w-3.5 h-3.5 stroke-[1.8]" />
+                  <span>清除所有卡片</span>
                 </span>
+                {isClearingRack ? (
+                  <span className="text-[10.5px]">清空中</span>
+                ) : isEmpty ? (
+                  <span className="text-[10.5px]">空</span>
+                ) : null}
               </button>
-            </>
+            );
+          })()}
+
+          {racks.length > 1 && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => run(() => onRemoveRack(menu.rack))}
+              className={dangerItemClass}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Trash2 className="w-3.5 h-3.5 stroke-[1.8]" />
+                <span>移除此杆</span>
+              </span>
+            </button>
           )}
         </>
       )}

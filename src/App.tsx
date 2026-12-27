@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ClipboardPaste, Image as ImageIcon, Paperclip } from "lucide-react";
 import type {
@@ -12,6 +12,7 @@ import type {
 import { HangingCard } from "./components/HangingCard";
 import { ContextMenu } from "./components/ContextMenu";
 import { RopeBackdrop } from "./components/RopeBackdrop";
+import { RopeCutOverlay } from "./components/RopeCutOverlay";
 import { RackToolbar } from "./components/RackToolbar";
 import {
   bootstrapApp,
@@ -48,6 +49,14 @@ import {
   sampleRopeAtX,
 } from "./lib/layout";
 import { filterAndRankCards, filterClipboardHistory, parseSearchQuery } from "./lib/search";
+import {
+  getCardDropCssVars,
+  prefersReducedMotion,
+  ROPE_CUT_TIMING,
+  type RopeCutMode,
+  type RopeCutPhase,
+} from "./lib/ropeCut";
+import { playRopeCutSound, playRopeRehangSound } from "./lib/sound";
 import { hasTemplateVariables } from "./lib/template";
 import { formatShortcutForDisplay, PASTE_SHORTCUT_LABEL } from "./lib/platform";
 import { useAsyncListener } from "./hooks/useAsyncListener";
@@ -56,10 +65,21 @@ import { insertCardIntoRack, normalizeRackCards, useRackStore } from "./hooks/us
 import { NO_OVERLAY, useRackWindow } from "./hooks/useRackWindow";
 import { useRailScroll } from "./hooks/useRailScroll";
 import { makeId, randomClipStyle, randomTilt, useCardActions } from "./hooks/useCardActions";
-import { useRackActions } from "./hooks/useRackActions";
+import {
+  collectExclusiveMediaToDelete,
+  restoreClearedCardsInStore,
+  restoreDeletedRackInStore,
+  useRackActions,
+  type ClearRackCommitResult,
+  type RemoveRackCommitResult,
+  type RemoveRackMode,
+} from "./hooks/useRackActions";
 
 const CardEditorModal = lazy(() =>
   import("./components/CardEditorModal").then((m) => ({ default: m.CardEditorModal }))
+);
+const ClearRackModal = lazy(() =>
+  import("./components/ClearRackModal").then((m) => ({ default: m.ClearRackModal }))
 );
 const DeleteRackModal = lazy(() =>
   import("./components/DeleteRackModal").then((m) => ({ default: m.DeleteRackModal }))
@@ -67,6 +87,52 @@ const DeleteRackModal = lazy(() =>
 const SettingsModal = lazy(() =>
   import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal }))
 );
+
+interface ClearFxState {
+  rackId: string | null;
+  phase: RopeCutPhase;
+  mode: RopeCutMode;
+  capturedIds: Set<string>;
+  removedCount: number;
+  reduced: boolean;
+}
+
+const IDLE_CLEAR_FX: ClearFxState = {
+  rackId: null,
+  phase: "idle",
+  mode: "clear",
+  capturedIds: new Set(),
+  removedCount: 0,
+  reduced: false,
+};
+
+interface ToastState {
+  id: number;
+  message: string;
+  undoLabel?: string;
+  onUndo?: () => void;
+  durationMs: number;
+}
+
+type PendingUndoAction =
+  | {
+      kind: "clear";
+      id: number;
+      rackId: string;
+      rackName: string;
+      removedCards: CardItem[];
+      originalOrderIds: string[];
+      timerId: number;
+    }
+  | {
+      kind: "delete";
+      id: number;
+      rack: { id: string; name: string; color: string; boundApps?: string[] };
+      rackIndex: number;
+      removedCards: CardItem[];
+      originalOrderIds: string[];
+      timerId: number;
+    };
 
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -86,19 +152,47 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [copiedCardId, setCopiedCardId] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
   const [externalDragOver, setExternalDragOver] = useState(false);
+  const [clearFx, setClearFx] = useState<ClearFxState>(IDLE_CLEAR_FX);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const hoverPreviewTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const toastSeqRef = useRef(0);
+  const pendingUndoRef = useRef<PendingUndoAction | null>(null);
+  const pendingUndoSeqRef = useRef(0);
   const pathCheckCacheRef = useRef<Map<string, { exists: boolean; checkedAt: number }>>(new Map());
+  const clearFxRef = useRef<ClearFxState>(IDLE_CLEAR_FX);
+  clearFxRef.current = clearFx;
+  const clearCommittedRef = useRef(false);
+  const clearTimersRef = useRef<number[]>([]);
+  const clearRafRef = useRef<number | null>(null);
+  const clearDropVarsRef = useRef<Map<string, CSSProperties>>(new Map());
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
-  const showToast = useCallback((message: string) => {
-    setToast(message);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 1700);
-  }, []);
+  const showToast = useCallback(
+    (
+      message: string,
+      opts?: { undoLabel?: string; onUndo?: () => void; durationMs?: number }
+    ) => {
+      const durationMs = opts?.durationMs ?? (opts?.onUndo ? 5000 : 1700);
+      const id = ++toastSeqRef.current;
+      setToast({
+        id,
+        message,
+        undoLabel: opts?.undoLabel,
+        onUndo: opts?.onUndo,
+        durationMs,
+      });
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast((curr) => (curr?.id === id ? null : curr));
+      }, durationMs);
+    },
+    []
+  );
 
   const clearHoverPreview = useCallback(() => {
     if (hoverPreviewTimerRef.current) {
@@ -176,10 +270,225 @@ export default function App() {
   const railElBridgeRef = useRef<HTMLDivElement | null>(null);
   const stageWidthRef = useRef<number>(1020);
 
-  // Ref bridges so useCardDrag can run before useRackWindow & useCardActions with no circular deps
+  // Ref bridges so useCardDrag / flushPendingClear can run before useRackWindow & actions with no circular deps
   const commitMoveRef = useRef<(rackId: string, fromIdx: number, toIdx: number) => void>(() => {});
   const dropOnRackRef = useRef<(cardId: string, targetRackId: string) => void>(() => {});
   const dragActivatedRef = useRef<() => void>(() => {});
+  const confirmClearRackRef = useRef<
+    (
+      rack: { id: string; name: string; color: string; boundApps?: string[] },
+      capturedIds?: ReadonlySet<string>,
+      opts?: { deferMediaDelete?: boolean }
+    ) => ClearRackCommitResult | null
+  >(() => null);
+  const confirmRemoveRackRef = useRef<
+    (
+      rack: { id: string; name: string; color: string; boundApps?: string[] },
+      mode: RemoveRackMode,
+      targetRackId?: string,
+      opts?: { toastMessage?: string; deferMediaDelete?: boolean }
+    ) => RemoveRackCommitResult | null
+  >(() => null);
+  const startRopeCutRef = useRef<
+    (
+      rack: { id: string; name: string; color: string; boundApps?: string[] },
+      mode: RopeCutMode
+    ) => void
+  >(() => {});
+
+  const flushPendingUndoMedia = useCallback(() => {
+    const pending = pendingUndoRef.current;
+    if (!pending) return;
+    pendingUndoRef.current = null;
+    window.clearTimeout(pending.timerId);
+    const latestCards = storeRef.current?.cards ?? [];
+    const media = collectExclusiveMediaToDelete(pending.removedCards, latestCards);
+    for (const imageFile of media.images) {
+      void deleteImage(imageFile);
+    }
+    for (const filePath of media.managedFiles) {
+      void deleteStoredFile(filePath);
+    }
+  }, []);
+
+  const handleUndoPending = useCallback(() => {
+    const pending = pendingUndoRef.current;
+    if (!pending) return;
+    pendingUndoRef.current = null;
+    window.clearTimeout(pending.timerId);
+
+    const current = storeRef.current;
+    if (pending.kind === "delete") {
+      const existingIds = new Set(current?.cards.map((c) => c.id) ?? []);
+      const restoredCount = pending.removedCards.filter((c) => !existingIds.has(c.id)).length;
+      setSearchQuery("");
+      persistStore(
+        (prev) => ({
+          ...restoreDeletedRackInStore(
+            prev,
+            pending.rack,
+            pending.rackIndex,
+            pending.removedCards,
+            pending.originalOrderIds
+          ),
+          activeRackId: pending.rack.id,
+        }),
+        { immediate: true }
+      );
+      void patchActiveRack(pending.rack.id);
+      showToast(
+        restoredCount > 0
+          ? `已撤销移除挂杆「${pending.rack.name}」（${restoredCount} 张卡片）`
+          : `已撤销移除挂杆「${pending.rack.name}」`
+      );
+      return;
+    }
+
+    if (!current || !current.racks.some((r) => r.id === pending.rackId)) {
+      const latestCards = current?.cards ?? [];
+      const media = collectExclusiveMediaToDelete(pending.removedCards, latestCards);
+      for (const imageFile of media.images) {
+        void deleteImage(imageFile);
+      }
+      for (const filePath of media.managedFiles) {
+        void deleteStoredFile(filePath);
+      }
+      return;
+    }
+
+    const existingIds = new Set(current.cards.map((c) => c.id));
+    const restoredCount = pending.removedCards.filter((c) => !existingIds.has(c.id)).length;
+    persistStore(
+      (prev) =>
+        restoreClearedCardsInStore(
+          prev,
+          pending.rackId,
+          pending.removedCards,
+          pending.originalOrderIds
+        ),
+      { immediate: true }
+    );
+    showToast(`已撤销清空「${pending.rackName}」（${restoredCount} 张卡片）`);
+  }, [persistStore, showToast]);
+
+  const commitClearWithUndo = useCallback(
+    (
+      rack: { id: string; name: string; color: string; boundApps?: string[] },
+      capturedIds: ReadonlySet<string>
+    ) => {
+      flushPendingUndoMedia();
+      const result = confirmClearRackRef.current(rack, capturedIds, {
+        deferMediaDelete: true,
+      });
+      if (!result || result.removedCards.length === 0) return;
+
+      const UNDO_WINDOW_MS = 5000;
+      const undoId = ++pendingUndoSeqRef.current;
+      const timerId = window.setTimeout(() => {
+        if (pendingUndoRef.current?.id === undoId) {
+          flushPendingUndoMedia();
+        }
+      }, UNDO_WINDOW_MS);
+
+      pendingUndoRef.current = {
+        kind: "clear",
+        id: undoId,
+        rackId: rack.id,
+        rackName: rack.name,
+        removedCards: result.removedCards,
+        originalOrderIds: result.originalOrderIds,
+        timerId,
+      };
+
+      showToast(
+        `已剪断并清空「${rack.name}」（${result.removedCards.length} 张卡片）`,
+        {
+          undoLabel: "撤销",
+          onUndo: handleUndoPending,
+          durationMs: UNDO_WINDOW_MS,
+        }
+      );
+    },
+    [flushPendingUndoMedia, handleUndoPending, showToast]
+  );
+
+  const commitDeleteWithUndo = useCallback(
+    (rack: { id: string; name: string; color: string; boundApps?: string[] }) => {
+      flushPendingUndoMedia();
+      const result = confirmRemoveRackRef.current(rack, "delete", undefined, {
+        deferMediaDelete: true,
+      });
+      if (!result) return;
+
+      const UNDO_WINDOW_MS = 5000;
+      const undoId = ++pendingUndoSeqRef.current;
+      const timerId = window.setTimeout(() => {
+        if (pendingUndoRef.current?.id === undoId) {
+          flushPendingUndoMedia();
+        }
+      }, UNDO_WINDOW_MS);
+
+      pendingUndoRef.current = {
+        kind: "delete",
+        id: undoId,
+        rack: result.rack,
+        rackIndex: result.rackIndex,
+        removedCards: result.removedCards,
+        originalOrderIds: result.originalOrderIds,
+        timerId,
+      };
+
+      showToast(
+        result.removedCards.length > 0
+          ? `已剪断并移除挂杆「${result.rack.name}」（${result.removedCards.length} 张卡片）`
+          : `已剪断并移除挂杆「${result.rack.name}」`,
+        {
+          undoLabel: "撤销",
+          onUndo: handleUndoPending,
+          durationMs: UNDO_WINDOW_MS,
+        }
+      );
+    },
+    [flushPendingUndoMedia, handleUndoPending, showToast]
+  );
+
+  const cancelClearTimers = useCallback(() => {
+    for (const id of clearTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    clearTimersRef.current = [];
+    if (clearRafRef.current !== null) {
+      window.cancelAnimationFrame(clearRafRef.current);
+      clearRafRef.current = null;
+    }
+  }, []);
+
+  const flushPendingClear = useCallback(() => {
+    const fx = clearFxRef.current;
+    if (fx.phase === "idle") return;
+    cancelClearTimers();
+    if (!clearCommittedRef.current && fx.rackId) {
+      clearCommittedRef.current = true;
+      const rack = storeRef.current?.racks.find((r) => r.id === fx.rackId);
+      if (rack) {
+        if (fx.mode === "delete") {
+          commitDeleteWithUndo(rack);
+        } else if (fx.capturedIds.size > 0) {
+          commitClearWithUndo(rack, fx.capturedIds);
+        }
+      }
+    }
+    clearDropVarsRef.current.clear();
+    clearFxRef.current = IDLE_CLEAR_FX;
+    setClearFx(IDLE_CLEAR_FX);
+  }, [cancelClearTimers, commitClearWithUndo, commitDeleteWithUndo]);
+
+  useEffect(() => {
+    return () => {
+      flushPendingClear();
+      flushPendingUndoMedia();
+    };
+  }, [flushPendingClear, flushPendingUndoMedia]);
 
   const handleCommitMoveBridge = useCallback(
     (rackId: string, fromIdx: number, toIdx: number) => commitMoveRef.current(rackId, fromIdx, toIdx),
@@ -244,9 +553,11 @@ export default function App() {
   } = useRackWindow({
     settings,
     isDraggingCard,
+    isAnimatingClear: clearFx.phase !== "idle",
     isCardHeld,
     onBeforeClose: () => {
       endCardDrag();
+      flushPendingClear();
       setSearchQuery("");
       setSelectedCardId(null);
       clearHoverPreview();
@@ -368,9 +679,11 @@ export default function App() {
     return () => window.removeEventListener("contextmenu", onGlobalContextMenu);
   }, []);
 
-  // Flush any pending debounced store save before window closes / page hides
+  // Flush any pending debounced store save and deferred media deletion before window closes / page hides
   useEffect(() => {
     const onBeforeUnload = () => {
+      flushPendingClear();
+      flushPendingUndoMedia();
       void flushSave();
     };
     const onVisibilityChange = () => {
@@ -384,7 +697,7 @@ export default function App() {
       window.removeEventListener("beforeunload", onBeforeUnload);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [flushSave]);
+  }, [flushPendingClear, flushPendingUndoMedia, flushSave]);
 
   const selectRack = useCallback(
     (rackId: string) => {
@@ -393,10 +706,11 @@ export default function App() {
       setSearchQuery("");
       setSelectedCardId(null);
       if (!current || current.activeRackId === rackId) return;
+      flushPendingClear();
       setStore({ ...current, activeRackId: rackId });
       void patchActiveRack(rackId);
     },
-    [setStore]
+    [flushPendingClear, setStore]
   );
 
   const reloadStoreAndThumbs = useCallback(async () => {
@@ -415,14 +729,241 @@ export default function App() {
     }
   }, [setStore]);
 
+  const handleBeforeClearRequest = useCallback(() => {
+    endCardDrag();
+    clearHoverPreview();
+  }, [clearHoverPreview, endCardDrag]);
+
+  const handleDeleteRackViaCut = useCallback(
+    (rack: { id: string; name: string; color: string; boundApps?: string[] }) => {
+      startRopeCutRef.current(rack, "delete");
+    },
+    []
+  );
+
   const rackActions = useRackActions({
     store,
+    storeRef,
+    isClearingRack: clearFx.phase !== "idle",
+    onBeforeClearRequest: handleBeforeClearRequest,
+    onDeleteRack: handleDeleteRackViaCut,
     persistStore,
     setOverlay,
     closeOverlay,
     reloadStoreAndThumbs,
     showToast,
   });
+  confirmClearRackRef.current = rackActions.handleConfirmClearRack;
+  confirmRemoveRackRef.current = rackActions.handleConfirmRemoveRack;
+
+  const startRopeCut = useCallback(
+    (
+      rack: { id: string; name: string; color: string; boundApps?: string[] },
+      mode: RopeCutMode
+    ) => {
+      closeOverlay();
+      if (clearFxRef.current.phase !== "idle") return;
+      const currentStore = storeRef.current;
+      if (!currentStore) return;
+      if (mode === "delete" && currentStore.racks.length <= 1) return;
+
+      const capturedIds = new Set(
+        currentStore.cards.filter((c) => c.rackId === rack.id).map((c) => c.id)
+      );
+      if (mode === "clear" && capturedIds.size === 0) return;
+
+      flushPendingUndoMedia();
+      endCardDrag();
+      clearHoverPreview();
+      setSelectedCardId(null);
+
+      const needsViewSwitch =
+        currentStore.activeRackId !== rack.id || Boolean(searchQuery.trim());
+
+      if (searchQuery.trim()) {
+        setSearchQuery("");
+      }
+      if (currentStore.activeRackId !== rack.id) {
+        setStore({ ...currentStore, activeRackId: rack.id });
+        void patchActiveRack(rack.id);
+      }
+
+      cancelClearTimers();
+      clearCommittedRef.current = false;
+      clearDropVarsRef.current.clear();
+
+      const reduced = prefersReducedMotion();
+      const initialFx: ClearFxState = {
+        rackId: rack.id,
+        phase: reduced ? "drop" : "approach",
+        mode,
+        capturedIds,
+        removedCount: capturedIds.size,
+        reduced,
+      };
+
+      const launchTimeline = () => {
+        const fx = initialFx;
+        clearFxRef.current = fx;
+        setClearFx(fx);
+
+        const schedule = (ms: number, fn: () => void) => {
+          const id = window.setTimeout(fn, ms);
+          clearTimersRef.current.push(id);
+        };
+
+        if (reduced) {
+          if (mode === "delete") {
+            schedule(
+              ROPE_CUT_TIMING.reducedDeleteTotalMs ?? ROPE_CUT_TIMING.reducedCommitMs,
+              () => {
+                if (!clearCommittedRef.current) {
+                  clearCommittedRef.current = true;
+                  commitDeleteWithUndo(rack);
+                }
+                clearDropVarsRef.current.clear();
+                clearFxRef.current = IDLE_CLEAR_FX;
+                setClearFx(IDLE_CLEAR_FX);
+              }
+            );
+            return;
+          }
+
+          schedule(ROPE_CUT_TIMING.reducedCommitMs, () => {
+            if (!clearCommittedRef.current) {
+              clearCommittedRef.current = true;
+              commitClearWithUndo(rack, capturedIds);
+            }
+            const next: ClearFxState = { ...fx, phase: "rehang" };
+            clearFxRef.current = next;
+            setClearFx(next);
+          });
+          schedule(ROPE_CUT_TIMING.reducedTotalMs, () => {
+            clearDropVarsRef.current.clear();
+            clearFxRef.current = IDLE_CLEAR_FX;
+            setClearFx(IDLE_CLEAR_FX);
+          });
+          return;
+        }
+
+        schedule(ROPE_CUT_TIMING.approachMs, () => {
+          playRopeCutSound(settingsRef.current.soundEnabled);
+          const next: ClearFxState = { ...fx, phase: "snip" };
+          clearFxRef.current = next;
+          setClearFx(next);
+        });
+
+        schedule(ROPE_CUT_TIMING.snipEndMs, () => {
+          const scrollLeft = railRef.current?.scrollLeft ?? 0;
+          const viewportW = railRef.current?.clientWidth || stageWidthRef.current;
+          const { lefts, widths, totalWidth } = cardLayoutRef.current;
+          const cardsNow = visibleCardsRef.current;
+          const sw = stageWidthRef.current;
+          const fitsStage = totalWidth + RAIL_PAD_X * 2 <= viewportW;
+          const originX = fitsStage ? (viewportW - totalWidth) / 2 : RAIL_PAD_X - scrollLeft;
+
+          const nextVars = new Map<string, CSSProperties>();
+          const total = cardsNow.length;
+          for (let i = 0; i < total; i++) {
+            const c = cardsNow[i];
+            if (!capturedIds.has(c.id)) continue;
+            const centerX = originX + lefts[i] + widths[i] / 2;
+            nextVars.set(c.id, getCardDropCssVars(centerX, sw, i, total));
+          }
+          clearDropVarsRef.current = nextVars;
+
+          const next: ClearFxState = { ...fx, phase: "drop" };
+          clearFxRef.current = next;
+          setClearFx(next);
+        });
+
+        if (mode === "delete") {
+          schedule(
+            ROPE_CUT_TIMING.deleteTotalMs ?? ROPE_CUT_TIMING.dropEndMs,
+            () => {
+              if (!clearCommittedRef.current) {
+                clearCommittedRef.current = true;
+                commitDeleteWithUndo(rack);
+              }
+              clearDropVarsRef.current.clear();
+              clearFxRef.current = IDLE_CLEAR_FX;
+              setClearFx(IDLE_CLEAR_FX);
+            }
+          );
+          return;
+        }
+
+        schedule(ROPE_CUT_TIMING.dropEndMs, () => {
+          if (!clearCommittedRef.current) {
+            clearCommittedRef.current = true;
+            commitClearWithUndo(rack, capturedIds);
+          }
+          clearDropVarsRef.current.clear();
+          const next: ClearFxState = { ...fx, phase: "breath" };
+          clearFxRef.current = next;
+          setClearFx(next);
+        });
+
+        schedule(ROPE_CUT_TIMING.breathEndMs, () => {
+          playRopeRehangSound(settingsRef.current.soundEnabled);
+          const next: ClearFxState = { ...fx, phase: "rehang" };
+          clearFxRef.current = next;
+          setClearFx(next);
+        });
+
+        schedule(ROPE_CUT_TIMING.totalMs, () => {
+          clearDropVarsRef.current.clear();
+          clearFxRef.current = IDLE_CLEAR_FX;
+          setClearFx(IDLE_CLEAR_FX);
+        });
+      };
+
+      if (needsViewSwitch) {
+        clearFxRef.current = initialFx;
+        clearRafRef.current = window.requestAnimationFrame(() => {
+          clearRafRef.current = null;
+          launchTimeline();
+        });
+      } else {
+        launchTimeline();
+      }
+    },
+    [
+      cancelClearTimers,
+      clearHoverPreview,
+      closeOverlay,
+      commitClearWithUndo,
+      commitDeleteWithUndo,
+      endCardDrag,
+      flushPendingUndoMedia,
+      railRef,
+      searchQuery,
+      setStore,
+    ]
+  );
+  startRopeCutRef.current = startRopeCut;
+
+  const startClearRack = useCallback(
+    (rack: { id: string; name: string; color: string; boundApps?: string[] }) => {
+      startRopeCut(rack, "clear");
+    },
+    [startRopeCut]
+  );
+
+  const handleConfirmDeleteRackModal = useCallback(
+    (
+      rack: { id: string; name: string; color: string; boundApps?: string[] },
+      mode: RemoveRackMode,
+      targetRackId?: string
+    ) => {
+      if (mode === "delete") {
+        startRopeCut(rack, "delete");
+        return;
+      }
+      rackActions.handleConfirmRemoveRack(rack, mode, targetRackId);
+    },
+    [rackActions, startRopeCut]
+  );
 
   // Single-IPC startup bootstrap: settings + store + shortcut status + clipboard meta + active rack thumbs
   useEffect(() => {
@@ -601,7 +1142,7 @@ export default function App() {
         return;
       }
 
-      if (ov === "settings" || ov === "confirm-delete-rack") return;
+      if (ov === "settings" || ov === "confirm-delete-rack" || ov === "confirm-clear-rack") return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && !isTyping && ov !== "editor") {
         if (e.repeat) return;
@@ -902,11 +1443,12 @@ export default function App() {
     const viewportW = railWidth || stageWidth;
     const fitsStage = totalWidth + RAIL_PAD_X * 2 <= viewportW;
     const isVirtualized = !fitsStage && n > 24;
+    const effectiveScrollLeft = fitsStage ? 0 : (railRef.current?.scrollLeft ?? railScrollLeft);
 
     let startIdx = 0;
     let endIdx = n - 1;
     if (isVirtualized) {
-      [startIdx, endIdx] = findVisibleCardRange(lefts, widths, railScrollLeft, viewportW, 480);
+      [startIdx, endIdx] = findVisibleCardRange(lefts, widths, effectiveScrollLeft, viewportW, 480);
       if (draggingCardId) {
         const di = visibleCards.findIndex((c) => c.id === draggingCardId);
         if (di !== -1) {
@@ -926,7 +1468,7 @@ export default function App() {
     const leftSpacerW = startIdx > 0 ? Math.max(0, lefts[startIdx] - CARD_GAP) : 0;
     const rightSpacerW =
       endIdx < n - 1 ? Math.max(0, totalWidth - (lefts[endIdx] + widths[endIdx]) - CARD_GAP) : 0;
-    const originX = fitsStage ? (viewportW - totalWidth) / 2 : RAIL_PAD_X - railScrollLeft;
+    const originX = fitsStage ? (viewportW - totalWidth) / 2 : RAIL_PAD_X - effectiveScrollLeft;
 
     const metrics: { arcY: number; arcAngle: number }[] = new Array(endIdx - startIdx + 1);
     for (let i = startIdx; i <= endIdx; i++) {
@@ -946,12 +1488,21 @@ export default function App() {
     visibleCards,
     cardLayout,
     railScrollLeft,
+    railRef,
+    clearFx.phase,
     draggingCardId,
     previewShifts,
     settleState,
     railWidth,
     stageWidth,
   ]);
+
+  // Keep DOM catenary arc offsets in sync with live scrollLeft across React re-renders
+  // (useRailScroll only commits railScrollLeft state when visibleCardsCount > 24).
+  useLayoutEffect(() => {
+    if (!expanded || !railRef.current) return;
+    handleScrollFrame(railRef.current.scrollLeft, railRef.current.clientWidth);
+  }, [expanded, clearFx.phase, overlay.type, railRef, handleScrollFrame]);
 
   // Check file/folder path existence for visible virtual window (+ small overscan) only, with O(N) Set dedup and 15s TTL cache
   useEffect(() => {
@@ -1006,7 +1557,8 @@ export default function App() {
     }
   };
 
-  const dragEnabled = !searchQuery.trim() && (visibleCards.length > 1 || hasMultipleRacks);
+  const isClearingActiveRack = clearFx.phase !== "idle" && clearFx.rackId === activeRackId;
+  const dragEnabled = !searchQuery.trim() && !isClearingActiveRack && (visibleCards.length > 1 || hasMultipleRacks);
 
   const handlePos = settings.handlePosition;
   const isHiddenHandle = handlePos === "hidden";
@@ -1138,7 +1690,18 @@ export default function App() {
             onClick={handleBackdropClick}
             className="relative h-[380px] bg-transparent overflow-visible"
           >
-            <RopeBackdrop stageWidth={stageWidth} highlighted={externalDragOver} />
+            <RopeBackdrop
+              stageWidth={stageWidth}
+              highlighted={externalDragOver}
+              cutPhase={isClearingActiveRack ? clearFx.phase : "idle"}
+              mode={clearFx.mode}
+            />
+
+            <RopeCutOverlay
+              stageWidth={stageWidth}
+              phase={isClearingActiveRack && !clearFx.reduced ? clearFx.phase : "idle"}
+              mode={clearFx.mode}
+            />
 
             <RackToolbar
               racks={store?.racks ?? []}
@@ -1333,39 +1896,88 @@ export default function App() {
                                   (card.kind === "file" || card.kind === "folder") &&
                                   Boolean(card.filePath) &&
                                   pathExistsMap[card.filePath!] === false;
+                                const isCapturedForClear =
+                                  isClearingActiveRack && clearFx.capturedIds.has(card.id);
+                                const isDropping = isCapturedForClear && clearFx.phase === "drop";
+                                const isGone =
+                                  isCapturedForClear &&
+                                  (clearFx.phase === "breath" || clearFx.phase === "rehang");
+                                const dropVars =
+                                  isDropping && !clearFx.reduced
+                                    ? (clearDropVarsRef.current.get(card.id) ??
+                                      (() => {
+                                        const scrollLeft = railRef.current?.scrollLeft ?? 0;
+                                        const viewportW = railRef.current?.clientWidth || stageWidth;
+                                        const fitsStage =
+                                          cardLayout.totalWidth + RAIL_PAD_X * 2 <= viewportW;
+                                        const originX = fitsStage
+                                          ? (viewportW - cardLayout.totalWidth) / 2
+                                          : RAIL_PAD_X - scrollLeft;
+                                        const centerX =
+                                          originX +
+                                          cardLayout.lefts[absIdx] +
+                                          cardLayout.widths[absIdx] / 2;
+                                        return getCardDropCssVars(
+                                          centerX,
+                                          stageWidth,
+                                          absIdx,
+                                          visibleCards.length
+                                        );
+                                      })())
+                                    : undefined;
                                 return (
-                                  <HangingCard
+                                  <div
                                     key={card.id}
-                                    card={card}
-                                    imageUrl={card.imageFile ? imageCache[card.imageFile] : undefined}
-                                    isCopied={copiedCardId === card.id}
-                                    isSelected={selectedCardId === card.id}
-                                    isPathMissing={isPathMissing}
-                                    isDragging={isCardDragging}
-                                    shiftX={shiftX}
-                                    snapX={isCardSettling}
-                                    disableLayout={isDraggingCard || suppressLayout || virtualWindow.isVirtualized}
-                                    isScrolling={isScrolling}
-                                    arcY={metric.arcY}
-                                    arcAngle={metric.arcAngle}
-                                    absIdx={absIdx}
-                                    onRegisterMotionNode={registerCardMotionNode}
-                                    quickIndex={isSearching && absIdx < 9 ? absIdx + 1 : undefined}
-                                    dragEnabled={dragEnabled}
-                                    onCopy={handleCopyCard}
-                                    onEdit={handleEditCard}
-                                    onDelete={actions.handleDeleteCard}
-                                    onTogglePin={actions.handleTogglePinCard}
-                                    onCardPointerDown={handleCardPointerDown}
-                                    onCardContextMenu={handleCardContextMenu}
-                                    onHoverPreviewStart={handleHoverPreviewStart}
-                                    onHoverPreviewEnd={clearHoverPreview}
-                                    shouldSuppressClick={shouldSuppressClick}
-                                  />
+                                    style={dropVars}
+                                    className={`shrink-0 ${
+                                      isCapturedForClear ? "pointer-events-none" : ""
+                                    } ${
+                                      isDropping
+                                        ? clearFx.reduced
+                                          ? "rope-clear-reduced"
+                                          : "rope-clear-drop"
+                                        : isGone
+                                          ? "opacity-0"
+                                          : ""
+                                    }`}
+                                  >
+                                    <HangingCard
+                                      card={card}
+                                      imageUrl={card.imageFile ? imageCache[card.imageFile] : undefined}
+                                      isCopied={copiedCardId === card.id}
+                                      isSelected={selectedCardId === card.id}
+                                      isPathMissing={isPathMissing}
+                                      isDragging={isCardDragging}
+                                      shiftX={shiftX}
+                                      snapX={isCardSettling}
+                                      disableLayout={
+                                        isDraggingCard ||
+                                        suppressLayout ||
+                                        virtualWindow.isVirtualized ||
+                                        isClearingActiveRack
+                                      }
+                                      isScrolling={isScrolling}
+                                      arcY={metric.arcY}
+                                      arcAngle={metric.arcAngle}
+                                      absIdx={absIdx}
+                                      onRegisterMotionNode={registerCardMotionNode}
+                                      quickIndex={isSearching && absIdx < 9 ? absIdx + 1 : undefined}
+                                      dragEnabled={dragEnabled}
+                                      onCopy={handleCopyCard}
+                                      onEdit={handleEditCard}
+                                      onDelete={actions.handleDeleteCard}
+                                      onTogglePin={actions.handleTogglePinCard}
+                                      onCardPointerDown={handleCardPointerDown}
+                                      onCardContextMenu={handleCardContextMenu}
+                                      onHoverPreviewStart={handleHoverPreviewStart}
+                                      onHoverPreviewEnd={clearHoverPreview}
+                                      shouldSuppressClick={shouldSuppressClick}
+                                    />
+                                  </div>
                                 );
                               })
                           : null;
-                      return virtualWindow.isVirtualized ? (
+                      return virtualWindow.isVirtualized || isClearingActiveRack ? (
                         renderedCards
                       ) : (
                         <AnimatePresence initial={false}>{renderedCards}</AnimatePresence>
@@ -1380,7 +1992,7 @@ export default function App() {
                     )}
                   </div>
                 </motion.div>
-              ) : (
+              ) : isClearingActiveRack ? null : (
                 <div className="w-full pt-[92px] flex justify-center pointer-events-none">
                   <div className="pointer-events-auto floating-toolbar rounded-[12px] px-5 py-3 flex items-center gap-3 text-[12px] text-ink-secondary">
                     <span className="font-medium text-ink">
@@ -1466,20 +2078,51 @@ export default function App() {
             <AnimatePresence>
               {toast && (
                 <motion.div
+                  key={toast.id}
                   initial={{ opacity: 0, y: 8, scale: 0.96 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 4, scale: 0.97 }}
                   transition={{ duration: 0.14, ease: "easeOut" }}
-                  className="pointer-events-none fixed top-[316px] left-1/2 -translate-x-1/2 z-[90] inline-flex items-center gap-1.5 rounded-full border border-hairline bg-ink text-ink-inverse px-3.5 py-1.5 text-[12px] font-medium tracking-[0.01em]"
+                  className={`${
+                    toast.onUndo ? "pointer-events-auto" : "pointer-events-none"
+                  } fixed top-[316px] left-1/2 -translate-x-1/2 z-[90] overflow-hidden inline-flex items-center gap-1.5 rounded-full border border-hairline bg-ink text-ink-inverse px-3.5 py-1.5 text-[12px] font-medium tracking-[0.01em]`}
                 >
-                  {(toast.startsWith("已复制") ||
-                    toast.startsWith("已打开") ||
-                    toast.startsWith("已挂入")) && (
+                  {(toast.message.startsWith("已复制") ||
+                    toast.message.startsWith("已打开") ||
+                    toast.message.startsWith("已挂入")) && (
                     <span className="w-4 h-4 rounded-full bg-accent text-ink-inverse flex items-center justify-center shrink-0">
                       <Check className="w-2.5 h-2.5 stroke-[2.8]" />
                     </span>
                   )}
-                  <span>{toast}</span>
+                  <span>{toast.message}</span>
+                  {toast.onUndo && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fn = toast.onUndo;
+                          if (toastTimerRef.current) {
+                            window.clearTimeout(toastTimerRef.current);
+                            toastTimerRef.current = null;
+                          }
+                          setToast(null);
+                          fn?.();
+                        }}
+                        className="ml-1 px-2 py-0.5 rounded-full bg-accent text-ink-inverse text-[11px] font-medium hover:opacity-90 transition-opacity shrink-0 cursor-pointer"
+                      >
+                        {toast.undoLabel ?? "撤销"}
+                      </button>
+                      <motion.div
+                        key={`progress-${toast.id}`}
+                        aria-hidden="true"
+                        initial={{ scaleX: 1 }}
+                        animate={{ scaleX: 0 }}
+                        transition={{ duration: toast.durationMs / 1000, ease: "linear" }}
+                        style={{ transformOrigin: "left center" }}
+                        className="absolute bottom-0 left-0 right-0 h-[2px] bg-accent"
+                      />
+                    </>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -1534,6 +2177,8 @@ export default function App() {
           <ContextMenu
             menu={overlay.menu}
             racks={store.racks}
+            rackCounts={rackCounts}
+            isClearingRack={clearFx.phase !== "idle"}
             pinnedPanel={pinnedPanel}
             foregroundProcess={foregroundProcess}
             onClose={closeOverlay}
@@ -1560,6 +2205,7 @@ export default function App() {
               onNewCard: (rackId) => setOverlay({ type: "editor", card: null, rackId }),
               onToggleBindApp: rackActions.handleToggleBindApp,
               onExportRack: (rack) => void rackActions.handleExportRack(rack),
+              onClearRack: rackActions.handleRequestClearRack,
               onRemove: rackActions.handleRemoveRack,
             }}
             canvasActions={{
@@ -1620,7 +2266,18 @@ export default function App() {
               cardCount={store.cards.filter((c) => c.rackId === overlay.rack.id).length}
               otherRacks={store.racks.filter((r) => r.id !== overlay.rack.id)}
               onClose={closeOverlay}
-              onConfirm={rackActions.handleConfirmRemoveRack}
+              onConfirm={handleConfirmDeleteRackModal}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {overlay.type === "confirm-clear-rack" && store && (
+            <ClearRackModal
+              rack={overlay.rack}
+              cards={store.cards.filter((c) => c.rackId === overlay.rack.id)}
+              onClose={closeOverlay}
+              onConfirm={startClearRack}
             />
           )}
         </AnimatePresence>

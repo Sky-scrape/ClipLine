@@ -35,6 +35,21 @@
   --color-danger: #a63d33;
   --color-rope-rim: rgba(255, 253, 248, 0.34);
   --color-rope-pin-stroke: #fdfcfa;
+  --color-rope-edge: rgba(110, 106, 98, 0.62);
+  --color-rope-mid: rgba(74, 71, 65, 0.88);
+  --color-rope-center: rgba(58, 56, 51, 0.92);
+  --color-rope-twine: rgba(255, 253, 248, 0.22);
+  --color-rope-shadow: rgba(28, 27, 24, 0.16);
+  --color-rope-pin-fill: #4a4741;
+  --color-rope-fiber: #b8aa92;
+  --color-rope-spark: #fff7dc;
+  --color-scissors-blade: #d8d5ce;
+  --color-scissors-blade-highlight: #f7f5f0;
+  --color-scissors-blade-dark: #8e8a82;
+  --color-scissors-edge: #5c5952;
+  --color-scissors-rivet: #b8965a;
+  --color-scissors-handle: #3a3833;
+  --color-scissors-handle-rim: #5c5952;
   --color-handle-bg: rgba(244, 243, 239, 0.9);
   --color-handle-hover: #fdfcfa;
   --file-pdf: #9e4238;
@@ -62,6 +77,21 @@
   --color-danger: #e06c61;
   --color-rope-rim: rgba(255, 252, 245, 0.09);
   --color-rope-pin-stroke: #312e2a;
+  --color-rope-edge: rgba(176, 170, 158, 0.5);
+  --color-rope-mid: rgba(206, 200, 188, 0.78);
+  --color-rope-center: rgba(226, 220, 208, 0.88);
+  --color-rope-twine: rgba(255, 252, 245, 0.18);
+  --color-rope-shadow: rgba(0, 0, 0, 0.34);
+  --color-rope-pin-fill: #c6bfb2;
+  --color-rope-fiber: #d4ae84;
+  --color-rope-spark: #fff2c2;
+  --color-scissors-blade: #ebe8e1;
+  --color-scissors-blade-highlight: #ffffff;
+  --color-scissors-blade-dark: #9c968c;
+  --color-scissors-edge: #6f6a61;
+  --color-scissors-rivet: #d4ae84;
+  --color-scissors-handle: #7fb0da;
+  --color-scissors-handle-rim: #b2d0ea;
   --color-handle-bg: rgba(39, 37, 34, 0.92);
   --color-handle-hover: #312e2a;
   --file-pdf: #e07b72;
@@ -219,4 +249,594 @@ body,
 
 :root[data-theme="dark"] .modal-scroll::-webkit-scrollbar-thumb:hover {
   background-color: rgba(235, 232, 225, 0.36);
+}
+
+/* =========================================================================
+ * Scissors-cut & rope-rehang animation system (GPU-only transform/opacity)
+ * ========================================================================= */
+
+@keyframes ropeCardDrop {
+  0% {
+    opacity: 1;
+    transform: perspective(680px) translate3d(0, 0, 0) rotate(0deg) rotateX(0deg)
+      rotateY(0deg) scale(1);
+  }
+  8% {
+    opacity: 1;
+    transform: perspective(680px)
+      translate3d(calc(var(--drop-dx, 24px) * 0.06), -5px, 0)
+      rotate(calc(var(--drop-rot, 18deg) * 0.12))
+      rotateX(calc(var(--drop-tilt, 14deg) * 0.28)) rotateY(0deg) scale(1.015);
+  }
+  28% {
+    opacity: 1;
+    transform: perspective(680px)
+      translate3d(
+        calc(var(--drop-dx, 24px) * 0.28 + var(--drop-sway, 16px) * 0.55),
+        calc(var(--drop-dy, 276px) * 0.16),
+        0
+      )
+      rotate(calc(var(--drop-rot, 18deg) * 0.32))
+      rotateX(calc(var(--drop-tilt, 14deg) * 0.85))
+      rotateY(calc(var(--drop-tilt, 14deg) * -0.32)) scale(0.995);
+  }
+  52% {
+    opacity: 1;
+    transform: perspective(680px)
+      translate3d(
+        calc(var(--drop-dx, 24px) * 0.58 - var(--drop-sway, 16px) * 0.45),
+        calc(var(--drop-dy, 276px) * 0.44),
+        0
+      )
+      rotate(calc(var(--drop-rot, 18deg) * 0.58))
+      rotateX(calc(var(--drop-tilt, 14deg) * -0.45))
+      rotateY(calc(var(--drop-tilt, 14deg) * 0.42)) scale(0.975);
+  }
+  74% {
+    opacity: 0.72;
+    transform: perspective(680px)
+      translate3d(
+        calc(var(--drop-dx, 24px) * 0.82 + var(--drop-sway, 16px) * 0.22),
+        calc(var(--drop-dy, 276px) * 0.72),
+        0
+      )
+      rotate(calc(var(--drop-rot, 18deg) * 0.82))
+      rotateX(calc(var(--drop-tilt, 14deg) * 0.6))
+      rotateY(calc(var(--drop-tilt, 14deg) * -0.22)) scale(0.945);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(680px)
+      translate3d(var(--drop-dx, 24px), var(--drop-dy, 276px), 0)
+      rotate(var(--drop-rot, 18deg))
+      rotateX(calc(var(--drop-tilt, 14deg) * 0.85))
+      rotateY(calc(var(--drop-tilt, 14deg) * 0.2)) scale(0.91);
+  }
+}
+
+.rope-clear-drop {
+  will-change: transform, opacity;
+  pointer-events: none !important;
+  animation: ropeCardDrop var(--drop-dur, 460ms) cubic-bezier(0.28, 0.04, 0.56, 1)
+    var(--drop-delay, 0ms) forwards;
+}
+
+@keyframes ropeCardReducedFade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.rope-clear-reduced {
+  will-change: opacity;
+  pointer-events: none !important;
+  animation: ropeCardReducedFade 180ms ease-out forwards;
+}
+
+/* Rope tension micro-tremor during scissors approach */
+@keyframes ropeTensionTremor {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(0, -0.9px, 0);
+  }
+  42% {
+    transform: translate3d(0, 1px, 0);
+  }
+  64% {
+    transform: translate3d(0, -0.7px, 0);
+  }
+  84% {
+    transform: translate3d(0, 0.8px, 0);
+  }
+}
+
+.rope-tension-tremor {
+  will-change: transform;
+  animation: ropeTensionTremor 190ms ease-in-out infinite;
+}
+
+/* Brief downward notch recoil right as the blades snap shut */
+@keyframes ropeSnipRecoil {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  38% {
+    transform: translate3d(0, 4px, 0);
+  }
+  72% {
+    transform: translate3d(0, -1.5px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.rope-snip-recoil {
+  will-change: transform;
+  animation: ropeSnipRecoil 150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Split twine halves whip outward from their anchor pins and droop-fade */
+@keyframes ropeHalfLeftDrop {
+  0% {
+    opacity: 1;
+    transform: rotate(0deg) translate3d(0, 0, 0);
+  }
+  24% {
+    opacity: 1;
+    transform: rotate(34deg) translate3d(-4px, 10px, 0);
+  }
+  48% {
+    opacity: 1;
+    transform: rotate(52deg) translate3d(-6px, 20px, 0);
+  }
+  68% {
+    opacity: 1;
+    transform: rotate(43deg) translate3d(-5px, 26px, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(62deg) translate3d(-8px, 42px, 0);
+  }
+}
+
+@keyframes ropeHalfRightDrop {
+  0% {
+    opacity: 1;
+    transform: rotate(0deg) translate3d(0, 0, 0);
+  }
+  24% {
+    opacity: 1;
+    transform: rotate(-34deg) translate3d(4px, 10px, 0);
+  }
+  48% {
+    opacity: 1;
+    transform: rotate(-52deg) translate3d(6px, 20px, 0);
+  }
+  68% {
+    opacity: 1;
+    transform: rotate(-43deg) translate3d(5px, 26px, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(-62deg) translate3d(8px, 42px, 0);
+  }
+}
+
+.rope-half-left-drop {
+  will-change: transform, opacity;
+  animation: ropeHalfLeftDrop 520ms cubic-bezier(0.28, 0.08, 0.35, 1) forwards;
+}
+
+.rope-half-right-drop {
+  will-change: transform, opacity;
+  animation: ropeHalfRightDrop 520ms cubic-bezier(0.28, 0.08, 0.35, 1) forwards;
+}
+
+/* Quiet breathing pulse on the empty anchor pins */
+@keyframes ropePinPulse {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+}
+
+.rope-pin-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ropePinPulse 260ms ease-in-out forwards;
+}
+
+/* Delete-mode anchor pins fade away smoothly alongside the falling split rope */
+@keyframes ropePinDeleteFade {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  58% {
+    opacity: 0.9;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+}
+
+.rope-pin-delete-fade {
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform, opacity;
+  animation: ropePinDeleteFade 520ms cubic-bezier(0.32, 0, 0.67, 0) forwards;
+}
+
+/* Subtle mechanical pop on anchor pins as rehang tension catches */
+@keyframes ropePinRehangPop {
+  0% {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+  42% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.36);
+  }
+  78% {
+    opacity: 1;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.rope-pin-rehang-pop {
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform, opacity;
+  animation: ropePinRehangPop 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Fresh rope symmetric draw-in from both anchor pins to midpoint */
+@keyframes ropeRehangDraw {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 0.48;
+  }
+  18% {
+    opacity: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.rope-rehang-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: ropeRehangDraw 230ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Subtle woven twine highlight fades in once the fresh cord snaps taut */
+@keyframes ropeRehangTwineIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.rope-rehang-twine-in {
+  opacity: 0;
+  animation: ropeRehangTwineIn 220ms ease-out 210ms forwards;
+}
+
+/* Leading tip beads gliding inward along each de Casteljau half */
+@keyframes ropeRehangBead {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+  88% {
+    offset-distance: 100%;
+    opacity: 1;
+    transform: scale(0.95);
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+
+.rope-rehang-bead {
+  offset-rotate: 0deg;
+  will-change: offset-distance, transform, opacity;
+  animation: ropeRehangBead 245ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Livelier underdamped spring sag settle (ROPE_YC ≈ 72 -> 109 -> 93 -> 101 -> 97 -> 98) */
+@keyframes ropeRehangSag {
+  0% {
+    transform: scaleY(0.73);
+  }
+  36% {
+    transform: scaleY(0.76);
+  }
+  46% {
+    transform: scaleY(0.84);
+  }
+  60% {
+    transform: scaleY(1.11);
+  }
+  74% {
+    transform: scaleY(0.95);
+  }
+  86% {
+    transform: scaleY(1.03);
+  }
+  94% {
+    transform: scaleY(0.99);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+.rope-rehang-sag {
+  will-change: transform;
+  animation: ropeRehangSag 500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Tiny knot spark & delicate expanding ring where both rehang halves meet */
+@keyframes ropeKnotSpark {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+  25% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.68);
+  }
+}
+
+.rope-knot-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: ropeKnotSpark 240ms ease-out 210ms forwards;
+}
+
+@keyframes ropeKnotRing {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  20% {
+    opacity: 0.72;
+    transform: scale(1.2);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(4.4);
+  }
+}
+
+.rope-knot-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: ropeKnotRing 260ms cubic-bezier(0.22, 1, 0.36, 1) 210ms forwards;
+}
+
+/* Scissors overlay rig */
+@keyframes scissorsApproach {
+  0% {
+    opacity: 0;
+    transform: translate3d(46px, 42px, 0) rotate(-28deg) scale(0.94);
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(-8deg) scale(1);
+  }
+}
+
+.scissors-approach {
+  will-change: transform, opacity;
+  animation: scissorsApproach 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes scissorsSnipExit {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(-8deg) scale(1);
+  }
+  22% {
+    opacity: 1;
+    transform: translate3d(-1px, 2px, 0) rotate(-5deg) scale(1.02);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-10px, 34px, 0) rotate(-18deg) scale(0.92);
+  }
+}
+
+.scissors-snip-exit {
+  will-change: transform, opacity;
+  animation: scissorsSnipExit 290ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes scissorsBladeTopOpen {
+  from {
+    transform: rotate(6deg);
+  }
+  to {
+    transform: rotate(22deg);
+  }
+}
+
+@keyframes scissorsBladeBottomOpen {
+  from {
+    transform: rotate(-6deg);
+  }
+  to {
+    transform: rotate(-22deg);
+  }
+}
+
+.scissors-blade-top-open {
+  animation: scissorsBladeTopOpen 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.scissors-blade-bottom-open {
+  animation: scissorsBladeBottomOpen 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes scissorsBladeTopSnap {
+  0% {
+    transform: rotate(22deg);
+  }
+  45% {
+    transform: rotate(-1.5deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes scissorsBladeBottomSnap {
+  0% {
+    transform: rotate(-22deg);
+  }
+  45% {
+    transform: rotate(1.5deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.scissors-blade-top-snap {
+  animation: scissorsBladeTopSnap 70ms cubic-bezier(0.2, 0.9, 0.2, 1) forwards;
+}
+
+.scissors-blade-bottom-snap {
+  animation: scissorsBladeBottomSnap 70ms cubic-bezier(0.2, 0.9, 0.2, 1) forwards;
+}
+
+/* Sharp glint spark right at the cutting point */
+@keyframes scissorsGlintFlash {
+  0% {
+    opacity: 0;
+    transform: scale(0.2) rotate(0deg);
+  }
+  20% {
+    opacity: 1;
+    transform: scale(1.25) rotate(12deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.6) rotate(32deg);
+  }
+}
+
+.scissors-glint {
+  will-change: transform, opacity;
+  animation: scissorsGlintFlash 160ms ease-out forwards;
+}
+
+/* Radial burst + gravity droop for cotton twine fibers */
+@keyframes ropeFiberBurst {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.8);
+  }
+  28% {
+    opacity: 1;
+    transform: translate3d(var(--fx, 14px), var(--fy, -10px), 0)
+      rotate(calc(var(--frot, 60deg) * 0.45)) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--fx-end, 22px), var(--fy-end, 44px), 0)
+      rotate(var(--frot, 110deg)) scale(0.75);
+  }
+}
+
+.rope-fiber-particle {
+  will-change: transform, opacity;
+  animation: ropeFiberBurst var(--fdur, 480ms) cubic-bezier(0.22, 0.61, 0.36, 1)
+    var(--fdelay, 0ms) forwards;
+}
+
+/* Reduced-motion safety overrides */
+@media (prefers-reduced-motion: reduce) {
+  .rope-clear-drop {
+    animation: ropeCardReducedFade 180ms ease-out forwards !important;
+  }
+
+  .rope-tension-tremor,
+  .rope-snip-recoil,
+  .rope-half-left-drop,
+  .rope-half-right-drop,
+  .rope-pin-pulse,
+  .rope-pin-rehang-pop,
+  .rope-rehang-sag,
+  .rope-knot-spark,
+  .rope-knot-ring,
+  .scissors-approach,
+  .scissors-snip-exit,
+  .scissors-glint,
+  .rope-fiber-particle {
+    animation: none !important;
+    transform: none !important;
+  }
+
+  .rope-pin-delete-fade {
+    animation: ropeCardReducedFade 180ms ease-out forwards !important;
+  }
+
+  .rope-rehang-draw {
+    animation: ropeCardReducedFade 120ms ease-out reverse forwards !important;
+    stroke-dashoffset: 0 !important;
+  }
+
+  .rope-rehang-twine-in {
+    animation: none !important;
+    opacity: 1 !important;
+  }
+
+  .rope-rehang-bead,
+  .rope-cut-overlay {
+    display: none !important;
+  }
 }
